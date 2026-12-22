@@ -38,10 +38,13 @@ test('CSP に反する書き方が画面に無い', () => {
   assert.doesNotMatch(html + read('style.css'), /https?:\/\/(?!circle\.cp20\.dev|schema\.org|www\.w3\.org|policies\.google\.com|tools\.google\.com)/, 'ほかのサイトから読みこまない');
 });
 
-test('はじめの表示に要る転送量は、200KBに収まる', () => {
+test('はじめの表示に要る転送量は120KBに収まり、質問の表は別に読む', () => {
   const size = ['index.html', 'style.css', 'app.js'].reduce((sum, name) => sum + brotliCompressSync(read(name)).length, 0)
     + ['fonts/receipt.woff2', 'fonts/keycap.woff2'].reduce((sum, name) => sum + read(name).length, 0);
-  assert.ok(size < 200_000, `${size}バイト`);
+  assert.ok(size < 120_000, `${size}バイト`);
+  const [, table] = html.match(/<link rel="modulepreload" href="\/(data-[0-9A-Z]{8}\.js)">/);
+  assert.match(read('app.js').toString(), new RegExp(`import\\("\\./${table}"\\)`), '先に読む表と、画面が使う表がちがう');
+  assert.ok(brotliCompressSync(read(table)).length < 220_000);
 });
 
 test('画面に出る字が、すべて書体に入っている', () => {

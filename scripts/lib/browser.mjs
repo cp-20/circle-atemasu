@@ -55,7 +55,7 @@ export async function serve(root = 'public', handler = null) {
   return { origin: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
-function chromePath() {
+export function chromePath() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
   const base = join(homedir(), '.cache/ms-playwright');
   if (!existsSync(base)) return undefined;

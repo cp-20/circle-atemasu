@@ -164,6 +164,32 @@ describe('画面', { concurrency: 6 }, () => {
     assert.ok(await until(async () => /登録できませんでした/.test(await vfd(p))), '記録できていないのに、覚えたと言わない');
   });
 
+  test('質問の表が遅れても表紙は出て、届いたら始まる。途中で切れたら、押すと読み直す', async () => {
+    const context = await browser.newContext(PHONE);
+    let arrive;
+    const slow = new Promise((ok) => { arrive = ok; });
+    await context.route('**/data-*.js', async (route) => { await slow; await route.continue(); });
+    const p = await context.newPage();
+    await p.goto(app.origin + '/?still&seed=9', { waitUntil: 'commit' });
+    await idle(p);
+    assert.equal(await p.locator('#sample .row').count(), 7);
+    await p.click('#start');
+    assert.match(await vfd(p), /少々お待ちください/);
+    arrive();
+    await idle(p);
+    assert.equal(await screen(p), 'ask');
+
+    await context.unroute('**/data-*.js');
+    await context.route('**/data-*.js', (route) => route.abort());
+    await p.reload();
+    assert.ok(await until(async () => /つながりません/.test(await vfd(p))));
+    await context.unroute('**/data-*.js');
+    await Promise.all([p.waitForEvent('load'), p.click('#start')]);
+    await idle(p);
+    await start(p);
+    assert.equal(await screen(p), 'ask');
+  });
+
   test('コピーできない環境では、選んだ状態のリンクを出す', async () => {
     const p = await page();
     await p.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); });

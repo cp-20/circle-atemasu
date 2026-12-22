@@ -4,7 +4,6 @@
 //   seed=数字  質問の出る順を固定する
 //   still      動きを止める (画面の撮影とテスト用)
 
-import * as data from '../data/index.js';
 import { buildModel, bill, itemize, survey, mulberry32, Game, YES, NO, UNK } from './engine.js';
 import { activityKey, makeFinder, proposalName } from './names.js';
 import { packShare, postText, itemName, yen, ITEMS } from './share.js';
@@ -13,7 +12,10 @@ import { unpackTally } from './tally.js';
 import * as sound from './sound.js';
 import { initAnalytics, trackGuess, trackShare, trackStart, trackVerdict } from './analytics.js';
 
-const { QUESTIONS, DATA_VERSION } = data;
+// 質問と割合の表。画面よりずっと大きいので、別のファイルに分けて裏で読む。表紙はこれを待たない
+let data = null;
+const stock = import('../data/index.js').then((m) => { data = m; });
+
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const still = params.has('still') || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -255,7 +257,7 @@ const points = () => `${game.answers.length}点`;
 
 /** いま聞く質問を、紙に印字する形にする。 */
 function askBlock() {
-  const q = QUESTIONS[game.question];
+  const q = data.QUESTIONS[game.question];
   return h('section', { class: 'ask' },
     h('p', { class: 'no' }, `${String(game.number).padStart(2, '0')}`),
     h('h2', { class: 'qtext', id: 'qtext', 'data-q': q.id }, ...phrases(q.q)));
@@ -291,7 +293,7 @@ async function answer(key, a) {
   key.classList.add('is-on');
   sound.keySound();
   tick();
-  const { k } = QUESTIONS[game.question];
+  const { k } = data.QUESTIONS[game.question];
   game.answer(a);
   show('お買い上げ', points());
   // 答えはその場で商品になる。「いいえ」は抜き、「わからない」は時価
@@ -394,7 +396,7 @@ function receipt({ model: m, answers, guesses, hit }, circle, name, sample = fal
     return { nodes, lines: [], total: 0 };
   }
   const { shown, rest, total } = itemize(bill(m, answers, m.circles.indexOf(circle)));
-  nodes.push(...shown.map(({ q, a, yen: price }) => row(itemName(QUESTIONS[q].k, a), yen(price), price < 0 ? 'off' : '')));
+  nodes.push(...shown.map(({ q, a, yen: price }) => row(itemName(data.QUESTIONS[q].k, a), yen(price), price < 0 ? 'off' : '')));
   if (rest.count > 0) nodes.push(row(`ほか${rest.count}点`, yen(rest.yen), 'rest'));
   nodes.push(rule('double'), h('p', { class: 'row total' }, h('span', {}, '合計 ', h('small', {}, `${answers.length}点`)), h('span', {}, yen(total))));
   return { nodes, lines: shown.filter((line) => line.yen > 0).sort((x, y) => y.yen - x.yen), total };
@@ -508,7 +510,7 @@ async function press(node) {
 
 /** 当たったサークルについて、まだ回答の少ない質問を聞く。答えは次の人の予想に使う。 */
 function poll(q, circle) {
-  const { id, q: text } = QUESTIONS[q];
+  const { id, q: text } = data.QUESTIONS[q];
   const box = (a, label) => h('button', { type: 'button', class: 'box', 'data-vote': a, 'aria-pressed': 'false' },
     svg('<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="16" height="16"/><use href="#i-tick" class="pen"/></svg>'), label);
   const boxes = h('div', { class: 'boxes' }, box(YES, 'はい'), box(NO, 'いいえ'));
@@ -554,7 +556,7 @@ function prepareShare(circle, lines, total, answer) {
   const path = `/r/${token}`;
   const text = postText({
     hit, circle: circle?.name, count: answers.length, total, answer: answer || circle?.name,
-    lines: lines.map(({ q, a, yen: price }) => ({ name: itemName(QUESTIONS[q].k, a), yen: price })),
+    lines: lines.map(({ q, a, yen: price }) => ({ name: itemName(data.QUESTIONS[q].k, a), yen: price })),
     guesses: guesses.map((c) => game.model.circles[c].name),
   });
   const intent = new URL('https://x.com/intent/post');
@@ -664,8 +666,8 @@ function send({ truth, other = '', propose = false }) {
   // 記録できなくても遊びは止めない
   return fetch('/api/plays', post({
     pid: playId,
-    v: DATA_VERSION,
-    answers: game.answers.map(({ q, a }) => [QUESTIONS[q].id, a]),
+    v: data.DATA_VERSION,
+    answers: game.answers.map(({ q, a }) => [data.QUESTIONS[q].id, a]),
     guesses: game.guesses.map((c) => game.model.circles[c].id),
     hit: game.hit,
     truth,
@@ -682,6 +684,7 @@ async function loadLearned() {
     if (!res.ok) throw new Error('model');
     const next = unpackTally(await res.json());
     if (!next?.circles || !next.cells || !Array.isArray(next.additions) || ![next.hit1, next.hit2, next.miss].every(Number.isSafeInteger)) throw new Error('invalid model');
+    await stock;
     model = buildModel(data, next);
     learned = next;
     // 最初のタップは集計を待たせない。1問目に答えるまでは、表示中の質問を残して集計だけ反映できる。
@@ -703,13 +706,12 @@ async function loadLearned() {
 function fillCover() {
   const root = $('sample');
   if (root.children.length) return; // 共有された表紙では、前の客の品目を Worker が印字している
-  // 大学サークルの看板の偏見だけを見本にする
-  const pool = QUESTIONS.filter((q) => q.hook && [...q.k].length <= 9);
+  const pool = COVER_ITEMS.split('|'); // 組み立てのときに、看板の偏見の品名を入れる (scripts/lib/assets.mjs の coverItems)
   const picked = new Set();
   while (picked.size < Math.min(6, pool.length)) picked.add(Math.floor(decoRng() * pool.length));
   root.append(...[...picked].map((i) => {
     const a = decoRng() < 0.7 ? YES : NO;
-    return row(itemName(pool[i].k, a), '1点');
+    return row(itemName(pool[i], a), '1点');
   }), rule('double'), h('p', { class: 'row total' }, h('span', {}, '合計'), h('span', {}, 'あなた')));
 }
 
@@ -723,6 +725,12 @@ function init() {
     setBusy(true);
     sound.keySound();
     tick();
+    if (!data) show('少々お待ちください');
+    try {
+      await stock;
+    } catch {
+      return location.reload(); // 途中で切れた読みこみは、ページごとやり直す
+    }
     await startGame();
     setBusy(false);
   };
@@ -786,7 +794,8 @@ function init() {
   // iOS は、タッチの受け手が無いと :active (押したときの沈み) が付かない
   document.addEventListener('touchstart', () => {}, { passive: true });
 
-  if (wide.matches) document.fonts.ready.then(showSamples);
+  if (wide.matches) Promise.all([stock, document.fonts.ready]).then(showSamples, () => {});
+  stock.catch(() => show('つながりません', 'もう1度'));
   loadLearned();
   setBusy(true);
   // 開いた瞬間に、店名入りのレシートが口から出てくる
