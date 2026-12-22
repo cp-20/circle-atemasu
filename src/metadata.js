@@ -3,10 +3,12 @@ import { LIMITS } from '../public/engine.js';
 import { itemName, yen } from '../public/share.js';
 
 export const CARD = { width: 1200, height: 630, version: 1 };
+/** 表紙の共有画像に並べる品名と、「抜き」 (いいえ) にするか。変えたら node scripts/make-og.mjs で描き直し、画像の版数を上げる。 */
+export const COVER = { version: 2, rows: [['合宿で総入れ替え'], ['肝臓への学費'], ['男子9割', '抜き']] };
 export const cardUrl = (origin, token) => `${origin}/card/${token}.png?v=${CARD.version}`;
 export const ORIGIN = 'https://circle.cp20.dev';
 export const TITLE = '大学のサークル、偏見で当てます';
-const DESCRIPTION = `「飲み会がよく開催される」「男子が9割以上」。偏見まみれの質問に${LIMITS.minQ}〜${LIMITS.maxQ}問答えると、レジ係が大学のサークルを当てて、レシートを出します。無料、登録不要。`;
+const DESCRIPTION = `「男子が9割以上」「夏合宿の前後でカップルの顔ぶれが変わる」。偏見まみれの質問に${LIMITS.minQ}〜${LIMITS.maxQ}問答えると、レジ係が大学のサークルを当てて、レシートを出します。無料、登録不要。`;
 
 export const privacyHtml = `<div class="rule"></div>
     <p class="privacy">答えと、教わったサークル名を保存し、次のお客様の会計に役立てます。公開に同意した名前は、ほかの人にも表示されます。氏名や大学名は書かないでください。IPアドレスは保存しません。</p>
@@ -58,7 +60,7 @@ export function ogTags(origin, share, items) {
         : 'お客様の勝ち。全額をご返金したレシート',
     });
   }
-  const image = '/og/default.png';
+  const image = `/og/default.png?v=${COVER.version}`;
   return pageTags({
     title: TITLE,
     description: DESCRIPTION,

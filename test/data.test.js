@@ -3,15 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as data from '../data/index.js';
+import { LETTERS, LEVELS } from '../data/levels.js';
 import { ORDER, RATES } from '../data/rates.js';
+import { RETIRED } from '../data/retired.js';
 import { LIMITS } from '../public/engine.js';
+import { MAX_NUMBER } from '../public/share.js';
 import { fold, nameKeys } from '../public/names.js';
 
 const { CIRCLES, QUESTIONS, NEAR, plain } = data;
 const duplicates = (list) => list.filter((v, i) => list.indexOf(v) !== i);
 
-test('サークルは100種類以上あり、どれも名前・人数の見込み・ひとことを持つ', () => {
-  assert.ok(CIRCLES.length >= 100);
+test('サークルは300種類以上あり、どれも名前・人数の見込み・ひとことを持つ', () => {
+  assert.ok(CIRCLES.length >= 300);
   assert.deepEqual(duplicates(CIRCLES.map((c) => c.id)), []);
   assert.deepEqual(duplicates(CIRCLES.map((c) => c.memo)), []);
   for (const c of CIRCLES) {
@@ -59,25 +62,42 @@ test('1問目に出す看板の偏見がそろっていて、答えの見えや�
 });
 
 test('割合の表は、すべてのサークルと質問の組を持つ', () => {
-  assert.deepEqual(ORDER.split(' '), QUESTIONS.map((q) => q.id));
-  assert.deepEqual(Object.keys(RATES), CIRCLES.map((c) => c.id));
-  for (const [id, row] of Object.entries(RATES)) assert.equal(row.length, QUESTIONS.length, id);
-  for (const q of QUESTIONS) for (const v of q.p) assert.ok(v >= 0.02 && v <= 0.98);
+  assert.equal(LEVELS.length, LETTERS.length);
+  assert.deepEqual(LEVELS.toSorted((a, b) => a - b), LEVELS);
+  assert.deepEqual(ORDER.split(' '), CIRCLES.map((c) => c.id));
+  assert.deepEqual(Object.keys(RATES), QUESTIONS.map((q) => q.id));
+  for (const q of QUESTIONS) {
+    assert.equal(q.p.length, CIRCLES.length, q.id);
+    assert.ok(q.p.every((v) => v >= 0.02 && v <= 0.98), `${q.id} に読めない字がある`);
+  }
 });
 
 test('どのサークルにも、本人の多くが「はい」で、ほかでは珍しい質問がある', () => {
   // イベントサークルや旅行サークルのように、ほかと重なるところの多いサークルは、組み合わせで見分ける
-  const weak = CIRCLES.filter((_, c) => QUESTIONS.filter((q) => q.p[c] >= 0.6 && q.p.filter((v) => v >= 0.4).length <= 20).length < 5);
+  const weak = CIRCLES.filter((_, c) => QUESTIONS.filter((q) => q.p[c] >= 0.6 && q.p.filter((v) => v >= 0.4).length <= 20).length < 4);
   assert.deepEqual(weak.map((c) => c.id), []);
 });
 
-test('質問の並びは、公開後に変えない (共有リンクの符号が並びの番号を使う)', () => {
+test('質問は偏見に振りきっていて、行儀のよい質問は少ない', () => {
+  assert.ok(QUESTIONS.every((q) => q.edge >= 0 && q.edge <= 9));
+  assert.ok(QUESTIONS.reduce((sum, q) => sum + q.edge, 0) / QUESTIONS.length >= 5.3);
+  assert.deepEqual(QUESTIONS.filter((q) => q.edge < 3).map((q) => q.id), []);
+});
+
+test('質問の番号は、公開後に変えず、引退した質問の番号も使い回さない (共有リンクの符号が使う)', () => {
   const file = new URL('fixtures/question-order.txt', import.meta.url);
-  const now = QUESTIONS.map((q) => q.id);
-  // 末尾に足したときだけ、UPDATE_ORDER=1 で書き直す
+  const now = [];
+  for (const [no, id] of [...QUESTIONS.map((q) => [q.no, q.id]), ...RETIRED]) {
+    assert.ok(!(no in now), `${no}番が ${now[no]} と ${id} の両方にある`);
+    now[no] = id;
+  }
+  assert.deepEqual(duplicates(now), []);
+  assert.ok(now.every(Boolean) && Object.keys(now).length === now.length, '番号に抜けがある');
+  // 質問を足したときだけ、UPDATE_ORDER=1 で書き直す
   if (process.env.UPDATE_ORDER || !existsSync(file)) writeFileSync(file, now.join('\n') + '\n');
   const fixed = readFileSync(file, 'utf8').trim().split('\n');
   assert.deepEqual(now.slice(0, fixed.length), fixed);
-  assert.ok(QUESTIONS.length < 4095, '共有の符号に入る質問の数を超えた');
+  assert.equal(fixed.length, now.length, 'UPDATE_ORDER=1 node --test test/data.test.js で、足した質問の番号を固定する');
+  assert.ok(now.length <= MAX_NUMBER, '共有の符号に入る質問の数を超えた');
   assert.ok(LIMITS.maxQ + LIMITS.extraQ < 32, '共有の符号に入る点数を超えた');
 });

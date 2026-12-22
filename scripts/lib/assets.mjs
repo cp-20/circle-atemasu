@@ -35,9 +35,10 @@ export function buildPage() {
   const [table] = chunks;
   // 書体は中身から作った版数を付けて、長くキャッシュさせる
   const fonts = [];
+  const later = '/fonts/more.woff2'; // はじめの画面には要らない字
   const css = transformSync(read('style.css').replace(/url\('(\/fonts\/[a-z]+\.woff2)'\)/g, (_, path) => {
     const url = `${path}?v=${hash(readFileSync(join(source, path)))}`;
-    fonts.push(url);
+    if (path !== later) fonts.push(url);
     return `url('${url}')`;
   }), { loader: 'css', minify: true, charset: 'utf8', legalComments: 'none' }).code;
   if (fonts.length !== 2) throw new Error(`書体の指定が${fonts.length}か所ある`);

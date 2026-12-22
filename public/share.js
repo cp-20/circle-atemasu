@@ -1,10 +1,10 @@
-// 共有リンクの符号。レシートに要る内容 (サークル、合計、上位の品目) を20字の英数字にまとめる。
+// 共有リンクの符号。レシートに要る内容 (サークル、合計、上位の品目) を21字の英数字にまとめる。
 // 画面でリンクを作り、Worker で見出しと画像に戻す。サーバーへの保存を待たずに共有できる。
 //
 // リンクを見ただけでは中身が読めないことと、字を書きかえたリンクがまず通らないことをねらう。
 // 作り方はこのファイルにあるので、読んだ人が別の結果のリンクを作ることまでは防げない。
 
-export const TOKEN = /^(?:u[1-9]\d{0,9}-)?[0-9A-Za-z]{20}$/;
+export const TOKEN = /^(?:u[1-9]\d{0,9}-)?[0-9A-Za-z]{20,21}$/;
 /** 投稿から入荷したサークルの番号。符号の前に付ける。 */
 export const communityFromToken = (token) => /^(u[1-9]\d{0,9})-/.exec(token)?.[1];
 
@@ -13,13 +13,19 @@ export const ITEMS = 3;
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const CHECK = 22n;
-// [項目, ビット数]。質問の番号は data/questions.js の並び順で、公開後は並べかえない。
-const FIELDS = [
-  ['hit', 2], ['slug', 20], ['count', 5], ['total', 10],
-  ...Array.from({ length: ITEMS }, (_, i) => [[`q${i}`, 12], [`a${i}`, 1], [`y${i}`, 7]]).flat(),
-];
-const BODY = BigInt(FIELDS.reduce((sum, [, bits]) => sum + bits, 0));
-const EMPTY = 4095; // 品目が3つに満たないときの空き
+/** 符号の中身の並び。fields は [項目, ビット数]。bits は質問の番号 (data/questions.js の1列目) に使うビット数。 */
+const layout = (length, bits) => {
+  const fields = [
+    ['hit', 2], ['slug', 20], ['count', 5], ['total', 10],
+    ...Array.from({ length: ITEMS }, (_, i) => [[`q${i}`, bits], [`a${i}`, 1], [`y${i}`, 7]]).flat(),
+  ];
+  // empty は、品目が3つに満たないときの空き
+  return { length, fields, body: BigInt(fields.reduce((sum, [, n]) => sum + n, 0)), empty: 2 ** bits - 1 };
+};
+const NOW = layout(21, 14);
+const LAYOUTS = [NOW, layout(20, 12)]; // 20字の符号は、質問が4,095問までだった版で配った物。読むだけ
+/** 符号に入る質問の番号の上限 (この数は使えない)。 */
+export const MAX_NUMBER = NOW.empty;
 
 /** 32ビットのかきまぜ。 */
 function mix(h) {
@@ -42,52 +48,54 @@ function checksum(body) {
 }
 
 /** 検査の値を種にした乱数の並び。同じ演算をもう一度かけると元に戻る。 */
-function veil(body, check) {
+function veil(body, check, size) {
   let stream = 0n;
   let h = 0x297a2d39 ^ Number(check);
-  for (let bits = 0n; bits < BODY; bits += 32n) stream = (stream << 32n) | BigInt((h = mix(h + 0x9e3779b9)));
-  return body ^ (stream & ((1n << BODY) - 1n));
+  for (let bits = 0n; bits < size; bits += 32n) stream = (stream << 32n) | BigInt((h = mix(h + 0x9e3779b9)));
+  return body ^ (stream & ((1n << size) - 1n));
 }
 
 /**
  * hit: 1 か 2 は的中、0 は外れ。slug: サークルの id か 'miss'。
- * count: 質問の数。total: 合計 (円)。items: [{ q, a, yen }] 値段の高い順。
+ * count: 質問の数。total: 合計 (円)。items: [{ q, a, yen }] 値段の高い順で、q は質問の番号。
  */
 export function packShare({ hit, slug, count, total, items }) {
   const values = { hit, slug: slugCode(slug), count, total: Math.max(0, Math.min(1023, Math.round(total / 10))) };
   for (let i = 0; i < ITEMS; i++) {
     const item = items[i];
-    values[`q${i}`] = item ? item.q : EMPTY;
+    values[`q${i}`] = item ? item.q : NOW.empty;
     values[`a${i}`] = item ? item.a : 0;
     values[`y${i}`] = item ? Math.max(0, Math.min(127, Math.round(item.yen / 10))) : 0;
   }
   let body = 0n;
-  for (const [key, bits] of FIELDS) {
+  for (const [key, bits] of NOW.fields) {
     if (!(values[key] >= 0 && values[key] < 2 ** bits)) throw new Error(`共有リンクに入らない値: ${key} = ${values[key]}`);
     body = (body << BigInt(bits)) | BigInt(values[key]);
   }
   const check = checksum(body);
-  let whole = (check << BODY) | veil(body, check);
+  let whole = (check << NOW.body) | veil(body, check, NOW.body);
   let out = '';
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < NOW.length; i++) {
     out = ALPHABET[Number(whole % 62n)] + out;
     whole /= 62n;
   }
   return (/^u[1-9]\d*$/.test(slug) ? slug + '-' : '') + out;
 }
 
-/** 符号を読む。slugs は、受けつけるサークルの id ('miss' を含む)。questions は質問の数。読めなければ null。 */
+/** 符号を読む。slugs は、受けつけるサークルの id ('miss' を含む)。questions は、引退した物も含む質問の番号の数。読めなければ null。 */
 export function unpackShare(token, slugs, questions) {
   if (!TOKEN.test(token)) return null;
   const id = communityFromToken(token);
+  const code = token.slice(token.indexOf('-') + 1);
+  const { fields, body: size, empty } = LAYOUTS.find(({ length }) => length === code.length);
   let whole = 0n;
-  for (const ch of token.slice(-20)) whole = whole * 62n + BigInt(ALPHABET.indexOf(ch));
-  const check = whole >> BODY;
+  for (const ch of code) whole = whole * 62n + BigInt(ALPHABET.indexOf(ch));
+  const check = whole >> size;
   if (check >> CHECK) return null;
-  let body = veil(whole & ((1n << BODY) - 1n), check);
+  let body = veil(whole & ((1n << size) - 1n), check, size);
   if (checksum(body) !== check) return null;
   const values = {};
-  for (const [key, bits] of FIELDS.toReversed()) {
+  for (const [key, bits] of fields.toReversed()) {
     values[key] = Number(body & ((1n << BigInt(bits)) - 1n));
     body >>= BigInt(bits);
   }
@@ -96,7 +104,7 @@ export function unpackShare(token, slugs, questions) {
   const items = [];
   for (let i = 0; i < ITEMS; i++) {
     const q = values[`q${i}`];
-    if (q === EMPTY) continue;
+    if (q === empty) continue;
     if (q >= questions) return null;
     items.push({ q, a: values[`a${i}`], yen: values[`y${i}`] * 10 });
   }

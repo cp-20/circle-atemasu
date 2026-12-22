@@ -22,9 +22,9 @@ test('大学での呼び方のちがいをそろえる', () => {
 });
 
 test('収録していない名前は、近いサークルを候補にする', () => {
-  const ball = found('ハンドボール部');
+  const ball = found('フットゴルフ部');
   assert.equal(ball.same, false);
-  assert.ok(ball.ids.includes('basket'));
+  assert.ok(ball.ids.includes('golf'));
   assert.equal(find('ペン回し'), null);
   assert.equal(find(''), null);
 });

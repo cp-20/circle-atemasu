@@ -4,6 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { launch } from './lib/browser.mjs';
+import { COVER } from '../src/metadata.js';
 
 const css = readFileSync('public/style.css', 'utf8');
 const root = css.match(/:root \{[\s\S]*?\n\}/)[0];
@@ -37,7 +38,7 @@ const cover = `${head}<div class="paper" style="left:80px;top:28px;width:1040px;
   <p style="font-size:112px;line-height:120px;white-space:nowrap">大学のサークル、</p>
   <p style="display:flex;align-items:flex-end;justify-content:space-between;white-space:nowrap;margin-top:12px"><b style="font-weight:400;font-size:208px;line-height:224px;padding:0 20px;background:var(--ink);color:var(--paper)">偏見</b><span style="font-size:96px;line-height:104px">で当てます</span></p>
   <div style="height:36px;background:linear-gradient(90deg,var(--dash) 0 8px,transparent 0) 0 18px/16px 4px repeat-x"></div>
-  ${rowsOf([['飲み会だけ来る人', '1点'], ['男子9割', '1点'], ['持ち主不明の布団 抜き', '1点']])}
+  ${rowsOf(COVER.rows.map((row) => [row.join(' '), '1点']))}
 </div>`;
 
 const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#14694f"/><path d="M14 10l4.5 4 4.5-4 4.5 4 4.5-4 4.5 4 4.5-4 4.5 4 4.5-4v44l-4.5-4-4.5 4-4.5-4-4.5 4-4.5-4-4.5 4-4.5-4-4.5 4z" fill="#fbfaf6"/><g fill="none" stroke="#26272f" stroke-width="4"><circle cx="24.5" cy="32" r="5"/><path d="M36 28l7.5 8m0-8l-7.5 8" stroke-linecap="square"/></g></svg>`;

@@ -6,7 +6,7 @@ import { inflateSync } from 'node:zlib';
 import * as data from '../data/index.js';
 import catalog from '../src/catalog.js';
 import { AREA, composeCard, measure } from '../src/card.js';
-import { CARD } from '../src/metadata.js';
+import { CARD, COVER } from '../src/metadata.js';
 import { itemName, yen } from '../public/share.js';
 import { makeEnv } from '../scripts/lib/app.mjs';
 
@@ -68,4 +68,9 @@ test('どのサークルの名前も品名も、字が欠けず、値段に重�
     assert.ok((width(itemName(k, a)) + width(yen(1270)) + 16) * 3 <= room, itemName(k, a));
   }
   assert.deepEqual([...missing], [], 'node scripts/subset-fonts.mjs で切り出し直す');
+});
+
+test('表紙の共有画像に並べる品名は、いま出している看板の質問にある', () => {
+  const hooks = data.QUESTIONS.filter((q) => q.hook).map((q) => q.k);
+  assert.deepEqual(COVER.rows.map(([name]) => name).filter((name) => !hooks.includes(name)), []);
 });

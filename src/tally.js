@@ -1,12 +1,12 @@
 // 記録を数え上げて snapshot に書き、ブラウザに配る。
-import { packCells, unpackTally } from '../public/tally.js';
+import { packTally, unpackTally } from '../public/tally.js';
 import { CIRCLE_IDS, QUESTION_IDS } from './ids.js';
 import { additions, aggregationInputs, candidateFor, communityId } from './learned.js';
 
 const SETTLE_MS = 120_000; // 外れたあとに正解が届くのを待つ時間。これより新しい記録は、次の回に数える
 const BATCH = 2000;
 const MAX_BATCHES = 10;
-const TALLY_VERSION = 2; // 数え方、詰め方、名前の対応を変えたら上げ、保存済みの記録を読み直す
+const TALLY_VERSION = 3; // 数え方、詰め方、名前の対応を変えたら上げ、保存済みの記録を読み直す
 
 /**
  * n: 数えた遊びの数。hit1 / hit2 / miss: 1回目で的中、2回目で的中、外れ。
@@ -66,9 +66,20 @@ function learnTruth(tally, row, community, answers) {
   for (const [qid, a] of answers) if (a !== -1) countAnswer(tally, qid, id, a);
 }
 
-/** 保存と配信に使う JSON。 */
-export function packTally({ cells, ...rest }) {
-  return JSON.stringify({ ...rest, ...packCells(cells) });
+/**
+ * 保存する文字列にする。D1 の1行の上限 (2MB) を超えるなら、答えの少ないますから、収まるまで落とす。
+ * 質問 × サークルのますは100万を超えるので、全部が埋まると詰めても収まらない。答えが少ないますは、落としても割合がほとんど変わらない。
+ */
+export function writeSnapshot(tally, limit = 1_900_000) {
+  const bytes = (text) => new TextEncoder().encode(text).length;
+  let body = JSON.stringify(packTally(tally));
+  for (let size; (size = bytes(body)) > limit; body = JSON.stringify(packTally(tally))) {
+    const cells = Object.entries(tally.cells).flatMap(([q, row]) => Object.entries(row).map(([id, [yes, no]]) => ({ q, id, n: yes + no })));
+    if (!cells.length) break;
+    cells.sort((a, b) => a.n - b.n);
+    for (const { q, id } of cells.slice(0, Math.ceil(cells.length * (1.02 - limit / size)))) delete tally.cells[q][id];
+  }
+  return body;
 }
 
 function readSnapshot(body) {
@@ -145,7 +156,7 @@ export async function aggregate(env, now = Date.now()) {
      WHERE id = 1 AND last_play_id = ?4 AND last_correction_id = ?9 AND last_vote_id = ?11 AND (?5 = 0 OR ?5 = (
        SELECT COUNT(*) FROM plays WHERE id > ?6 AND id <= ?1 AND truth IS NULL AND created_at < ?7
      ))`,
-  ).bind(last, tally.at, packTally(tally), snap.last_play_id, unanswered, start, before,
+  ).bind(last, tally.at, writeSnapshot(tally), snap.last_play_id, unanswered, start, before,
     resume ? corrected : null, snap.last_correction_id, voted, snap.last_vote_id).run();
   return saved.meta.changes ? added : 0;
 }
@@ -161,7 +172,7 @@ export async function getModel(request, env, ctx) {
   if (row?.version !== TALLY_VERSION) {
     // 数え方を変えた直後は、数え直しが済むまで全体の成績だけを返す
     const { n = 0, hit1 = 0, hit2 = 0, miss = 0 } = readSnapshot(body) ?? {};
-    body = JSON.stringify({ ...emptyTally(), n, hit1, hit2, miss });
+    body = JSON.stringify(packTally({ ...emptyTally(), n, hit1, hit2, miss }));
   }
   const res = new Response(body, {
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300', 'x-robots-tag': 'noindex' },

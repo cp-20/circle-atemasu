@@ -2,7 +2,7 @@
 import catalog from '#catalog';
 import { LIMITS } from '../public/engine.js';
 import { json } from './http.js';
-import { QUESTION_IDS, validId } from './ids.js';
+import { RECORDED_IDS, validId } from './ids.js';
 import { communityId, suggestedName } from './learned.js';
 
 const PID = /^[0-9a-f]{32}$/;
@@ -22,7 +22,7 @@ export function parsePlay(b) {
   for (const item of b.answers) {
     if (!Array.isArray(item) || item.length !== 2) return null;
     const [qid, a] = item;
-    if (!QUESTION_IDS.has(qid) || seen.has(qid)) return null;
+    if (!RECORDED_IDS.has(qid) || seen.has(qid)) return null;
     if (a !== 1 && a !== 0 && a !== -1) return null;
     seen.add(qid);
   }
@@ -111,7 +111,7 @@ export async function postPlay(request, env) {
 export async function postVote(request, env) {
   const { body: b, error } = await readBody(request, env);
   if (error) return error;
-  if (typeof b?.pid !== 'string' || !PID.test(b.pid) || !QUESTION_IDS.has(b.q) || (b.a !== 0 && b.a !== 1)) return json({ error: 'invalid' }, 400);
+  if (typeof b?.pid !== 'string' || !PID.test(b.pid) || !RECORDED_IDS.has(b.q) || (b.a !== 0 && b.a !== 1)) return json({ error: 'invalid' }, 400);
   const saved = await env.DB.prepare(
     `INSERT INTO votes (play_id, q, a)
      SELECT id, ?2, ?3 FROM plays WHERE pid = ?1 AND hit > 0

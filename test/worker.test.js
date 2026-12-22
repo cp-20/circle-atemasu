@@ -2,12 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_VOTE_ROWS, MAX_VOTES, parsePlay } from '../src/plays.js';
-import { aggregate, emptyTally, packTally } from '../src/tally.js';
+import { aggregate, emptyTally, writeSnapshot } from '../src/tally.js';
 import worker from '../src/worker.js';
 import * as data from '../data/index.js';
-import { buildModel, LIMITS } from '../public/engine.js';
+import { buildModel, LIMITS, rateOf } from '../public/engine.js';
 import { packShare } from '../public/share.js';
-import { unpackTally } from '../public/tally.js';
+import { packTally, unpackTally } from '../public/tally.js';
 import { PROMOTE_AT } from '../src/learned.js';
 import { makeEnv, rows } from '../scripts/lib/app.mjs';
 
@@ -128,8 +128,7 @@ test('記録とアンケートを数え上げ、推論に混ぜられる形で�
   assert.equal(t.cells[ids[6]], undefined, '「わからない」は割合に混ぜない');
   assert.deepEqual(t.responses[ids[6]], [0, 33]);
   assert.deepEqual(t.mistakes, { event: { tennis: 1, kendo: 1 }, tennis: { kendo: 1 } });
-  const at = QUESTIONS.findIndex((q) => q.id === ids[40]) * CIRCLES.length + CIRCLES.findIndex((c) => c.id === 'tennis');
-  const [before, after] = [buildModel(data).p[at], buildModel(data, t).p[at]];
+  const [before, after] = [null, t].map((learned) => rateOf(buildModel(data, learned), QUESTIONS.findIndex((q) => q.id === ids[40]), CIRCLES.findIndex((c) => c.id === 'tennis')));
   assert.ok(after > before, 'アンケートの答えも割合に効く');
 });
 
@@ -176,7 +175,7 @@ test('近いサークルの分かっている収録外の名前は、1人が教�
 
 test('知らない名前は、公開に同意した3人がちがう答え方で教えると入荷し、共有もできる', async () => {
   const env = makeEnv();
-  const teach = (i, over = {}) => post(env, '/api/plays', miss({ answers: answers(i), truth: 'other', other: '紙飛行機研究会', propose: true, ...over }));
+  const teach = (i, over = {}) => post(env, '/api/plays', miss({ answers: answers(i), truth: 'other', other: 'スイカ割り研究会', propose: true, ...over }));
   await teach(1, { propose: false });
   await teach(2);
   await teach(2); // 同じ答え方は1人と数える
@@ -186,16 +185,16 @@ test('知らない名前は、公開に同意した3人がちがう答え方で�
   await teach(4);
   assert.equal(PROMOTE_AT, 3);
   await aggregate(env, later());
-  assert.deepEqual(rows(env, 'community_circles').map((r) => r.name), ['紙飛行機サークル']);
+  assert.deepEqual(rows(env, 'community_circles').map((r) => r.name), ['スイカ割りサークル']);
   const t = await model(env);
-  assert.deepEqual(t.additions, [{ id: 'u1', name: '紙飛行機サークル', near: [] }]);
+  assert.deepEqual(t.additions, [{ id: 'u1', name: 'スイカ割りサークル', near: [] }]);
   assert.ok(t.circles.u1[0] >= 4);
 
   // 入荷したサークルを当てた記録と、その共有ページ
   assert.equal((await post(env, '/api/plays', hit({ guesses: ['u1'], truth: 'u1' }))).status, 200);
   assert.equal((await post(env, '/api/plays', hit({ guesses: ['u2'], truth: 'u2' }))).status, 400);
   const token = packShare({ hit: 1, slug: 'u1', count: 9, total: 900, items: [{ q: 1, a: 1, yen: 300 }] });
-  assert.match(await (await call(env, `/r/${token}`)).text(), /紙飛行機サークル/);
+  assert.match(await (await call(env, `/r/${token}`)).text(), /スイカ割りサークル/);
 
   // 止めると、候補からも共有ページからも消え、同じ名前では戻らない
   env.DB.raw.prepare('UPDATE community_circles SET enabled = 0').run();
@@ -234,13 +233,21 @@ test('アンケートを選び直すと、もう数えた後でも、新しい�
   assert.deepEqual((await model(env)).cells, kept.cells, 'はじめから数え直しても同じになる');
 });
 
-test('集計は、詰めて戻しても変わらず、100万回遊ばれてもD1の1行に入る', () => {
-  const sparse = { cells: { a: { tennis: [1, 0], kendo: [2, 3] }, b: { kendo: [0, 4] }, c: { tennis: [5, 6], judo: [7, 0] }, d: {} } };
-  assert.deepEqual(unpackTally(JSON.parse(packTally(sparse))), sparse);
-  // 100万回で、1ますに平均65人分の答えが付く。余裕を見て、全部のますに100人分を入れ、取り違えも全組を埋める
+test('集計は、詰めて戻しても変わらず、ますが全部埋まってもD1の1行に入る', () => {
+  const sparse = { n: 1, mistakes: { tennis: { kendo: 3 } }, cells: { a: { tennis: [1, 0], kendo: [69, 70] }, b: { kendo: [0, 4] }, c: { tennis: [5, 1539], judo: [123456, 1540] }, d: {} } };
+  assert.deepEqual(unpackTally(JSON.parse(JSON.stringify(packTally(sparse)))), sparse);
+  // 1回に20問ほど答えが付く。100万回分をますに等分し、余裕を見て1.5倍にする。取り違えも全組を埋める
+  const share = Math.ceil((1.5 * 20 * 1_000_000) / (ids.length * CIRCLES.length));
   const each = (value) => Object.fromEntries(CIRCLES.map((c) => [c.id, value]));
-  const full = { ...emptyTally(), circles: each([9999, 9999]), mistakes: each(each(99)), responses: Object.fromEntries(ids.map((id) => [id, [9999, 999]])), cells: Object.fromEntries(ids.map((id) => [id, each([65, 35])])) };
-  assert.ok(packTally(full).length < 2_000_000, `${packTally(full).length}字`);
+  const full = { ...emptyTally(), circles: each([9999, 9999]), mistakes: each(each(99)), responses: Object.fromEntries(ids.map((id) => [id, [9999, 999]])), cells: Object.fromEntries(ids.map((id) => [id, each([Math.ceil(share * 0.6), Math.ceil(share * 0.4)])])) };
+  const [rich, poor] = [ids[0], ids.at(-1)];
+  for (const id in full.cells[rich]) full.cells[rich][id] = [6000, 4000];
+  for (const id in full.cells[poor]) full.cells[poor][id] = [1, 0];
+  const { length } = writeSnapshot(full);
+  assert.ok(length > 1_500_000 && length < 1_900_000, `${length}字`);
+  // 溢れる分は、答えの少ないますから落とす
+  assert.equal(Object.keys(full.cells[rich]).length, CIRCLES.length);
+  assert.equal(Object.keys(full.cells[poor]).length, 0);
 });
 
 test('数え方の版を変えたら、はじめから数え直す', async () => {
@@ -264,7 +271,7 @@ test('表紙と共有ページは、見出し・画像・前のお客様の控�
   assert.match(html, /<link rel="canonical" href="https:\/\/circle\.cp20\.dev\/">/);
   assert.match(html, /og\/default\.png/);
 
-  const q = QUESTIONS.findIndex((x) => x.id === 'nomikai');
+  const { no: q, k } = QUESTIONS.find((x) => x.id === 'nomikai');
   const token = packShare({ hit: 1, slug: 'tennis', count: 14, total: 2340, items: [{ q, a: 1, yen: 480 }] });
   const page = await call(env, `/r/${token}`);
   const shared = await page.text();
@@ -273,7 +280,7 @@ test('表紙と共有ページは、見出し・画像・前のお客様の控�
   assert.match(shared, new RegExp(`/card/${token}\\.png`));
   assert.match(shared, /noindex, follow/);
   assert.match(shared, /前のお客様/);
-  assert.match(shared, new RegExp(QUESTIONS[q].k));
+  assert.match(shared, new RegExp(k));
   assert.match(shared, />自分も会計する</);
   assert.match(shared, />次のお客様、どうぞ</);
 

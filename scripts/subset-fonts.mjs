@@ -8,6 +8,7 @@ import { usedChars } from './lib/charset.mjs';
 
 const FONTS = [
   { src: 'DotGothic16-Regular.ttf', dir: 'dotgothic16', name: 'receipt' },
+  { src: 'DotGothic16-Regular.ttf', dir: 'dotgothic16', name: 'more' },
   { src: 'MPLUSRounded1c-Bold.ttf', dir: 'mplusrounded1c', license: 'roundedmplus1c', name: 'keycap' },
 ];
 const CACHE = '.cache/fonts';

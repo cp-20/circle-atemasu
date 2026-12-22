@@ -8,6 +8,7 @@ import { film } from '../scripts/lib/film.mjs';
 import { QUESTIONS } from '../data/index.js';
 import { aggregate } from '../src/tally.js';
 import { packShare, unpackShare } from '../public/share.js';
+import catalog from '../src/catalog.js';
 import { SHARE_SLUGS } from '../src/ids.js';
 
 const SMALL = { ...PHONE, viewport: { width: 320, height: 568 } };
@@ -42,7 +43,7 @@ describe('画面', { concurrency: 6 }, () => {
     assert.match(await vfd(p), new RegExp(total.toLocaleString('ja-JP')));
 
     const link = new URL(new URL(await p.getAttribute('#share', 'href')).searchParams.get('text').match(/https?:\S+/)[0]);
-    const shared = unpackShare(link.pathname.split('/').pop(), SHARE_SLUGS, QUESTIONS.length);
+    const shared = unpackShare(link.pathname.split('/').pop(), SHARE_SLUGS, catalog.items.length);
     assert.deepEqual([shared.slug, shared.hit > 0, shared.total], ['kendo', true, total]);
     assert.ok(await until(() => played('kendo').length === 1), '遊びの記録が届いていない');
     assert.equal(played('kendo')[0].n, shared.count);
@@ -139,7 +140,7 @@ describe('画面', { concurrency: 6 }, () => {
   });
 
   test('共有された表紙には前のお客様の控えが出て、そのまま自分も遊べる', async () => {
-    const q = QUESTIONS.findIndex((x) => x.id === 'nomikai');
+    const q = QUESTIONS.find((x) => x.id === 'nomikai').no;
     for (const [result, pattern] of [
       [{ hit: 1, slug: 'tennis', count: 14, total: 2340, items: [{ q, a: 1, yen: 480 }] }, /テニスサークル.*飲み会.*¥480.*¥2,340/s],
       [{ hit: 0, slug: 'miss', count: 30, total: 0, items: [] }, /レジの負け.*全額/s],
@@ -203,7 +204,7 @@ describe('画面', { concurrency: 6 }, () => {
     await confirm(p, true);
     await p.click('#send');
     await p.waitForSelector('.link');
-    assert.match(await p.inputValue('.link'), /\/r\/[0-9A-Za-z]{20}\?via=copy$/);
+    assert.match(await p.inputValue('.link'), /\/r\/[0-9A-Za-z]{21}\?via=copy$/);
     assert.ok(await p.evaluate(() => { const { selectionStart: a, selectionEnd: b, value } = document.activeElement; return a === 0 && b === value.length; }));
   });
 

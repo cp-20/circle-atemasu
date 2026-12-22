@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import * as data from '../data/index.js';
 import { LIMITS, mulberry32 } from '../public/engine.js';
 import { communityFromToken, itemName, ITEMS, packShare, postText, postWeight, slugCode, TOKEN, unpackShare, yen } from '../public/share.js';
+import catalog from '../src/catalog.js';
 import { SHARE_SLUGS } from '../src/ids.js';
 
-const Q = data.QUESTIONS.length;
+const Q = catalog.items.length;
 const rng = mulberry32(7);
 const int = (n) => Math.floor(rng() * n);
 const items = (n = ITEMS) => Array.from({ length: n }, () => ({ q: int(Q), a: int(2), yen: int(120) * 10 }));
@@ -41,8 +42,14 @@ test('質問が1つちがうだけで別の符号になり、書きかえた符�
   for (let i = 0; i < token.length; i++) {
     for (const ch of 'aZ9q') if (ch !== token[i] && unpackShare(token.slice(0, i) + ch + token.slice(i + 1), SHARE_SLUGS, Q)) read++;
   }
-  for (let i = 0; i < 5000; i++) if (unpackShare(Array.from({ length: 20 }, () => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456789'[int(46)]).join(''), SHARE_SLUGS, Q)) read++;
+  for (let i = 0; i < 5000; i++) if (unpackShare(Array.from({ length: 20 + int(2) }, () => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456789'[int(46)]).join(''), SHARE_SLUGS, Q)) read++;
   assert.equal(read, 0);
+});
+
+test('質問が4,095問までだった版で配った20字のリンクは、引退した質問が入っていても同じ品名で読める', () => {
+  assert.ok(packShare({ hit: 1, slug: 'tennis', count: 14, total: 2340, items: items() }).length === 21);
+  const old = unpackShare('mDgwKzIkh4HsRAtXKXSG', SHARE_SLUGS, Q);
+  assert.deepEqual(old.items.map(({ q, a, yen }) => [catalog.items[q], a, yen]), [['飲み会', 1, 480], ['賞金', 0, 380], ['食材の避難', 1, 280]]);
 });
 
 test('質問の数より大きい番号は読まない', () => {

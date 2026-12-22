@@ -4,7 +4,7 @@
 //   seed=数字  質問の出る順を固定する
 //   still      動きを止める (画面の撮影とテスト用)
 
-import { buildModel, bill, itemize, survey, mulberry32, Game, YES, NO, UNK } from './engine.js';
+import { buildModel, bill, itemize, survey, rateOf, mulberry32, Game, YES, NO, UNK } from './engine.js';
 import { activityKey, makeFinder, proposalName } from './names.js';
 import { packShare, postText, itemName, yen, ITEMS } from './share.js';
 import { qrPath, QR_SIZE } from './qr.js';
@@ -181,7 +181,7 @@ function showSamples() {
   for (const place of el.sides) {
     const c = Math.floor(decoRng() * data.CIRCLES.length);
     const sample = new Game(base, decoRng);
-    while (sample.state === 'ask') sample.answer(base.p[sample.question * base.C + c] >= 0.5 ? YES : NO);
+    while (sample.state === 'ask') sample.answer(rateOf(base, sample.question, c) >= 0.5 ? YES : NO);
     if (sample.guess !== c) continue;
     sample.confirm(true);
     const circle = data.CIRCLES[c];
@@ -551,7 +551,8 @@ function shareUrl(path, via) {
 function prepareShare(circle, lines, total, answer) {
   const { hit, guesses, answers } = game;
   const token = packShare({
-    hit, slug: circle?.id ?? 'miss', count: answers.length, total, items: lines.slice(0, ITEMS),
+    hit, slug: circle?.id ?? 'miss', count: answers.length, total,
+    items: lines.slice(0, ITEMS).map((line) => ({ ...line, q: data.QUESTIONS[line.q].no })),
   });
   const path = `/r/${token}`;
   const text = postText({
@@ -799,6 +800,7 @@ function init() {
   setBusy(true);
   // 開いた瞬間に、店名入りのレシートが口から出てくる
   document.fonts.ready.then(async () => {
+    document.fonts.load("16px 'ReceiptMore'").catch(() => {}); // 質問の字は、はじめの画面が出たあとに読む
     const height = el.paper.offsetHeight;
     const lines = Math.round(height / LINE);
     const from = $('sample').dataset.hit;

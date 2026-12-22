@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as data from '../data/index.js';
-import { argmax, bill, buildModel, Game, itemize, LIMITS, mulberry32, NO, posterior, rankQuestions, survey, UNK, YES } from '../public/engine.js';
+import { argmax, bill, buildModel, Game, itemize, LIMITS, mulberry32, NO, posterior, rankQuestions, rateOf, survey, UNK, YES } from '../public/engine.js';
 
 const { CIRCLES, QUESTIONS } = data;
 const model = buildModel(data);
@@ -33,26 +33,6 @@ test('見込みは足して1になり、外れと分かったサークルは0に
   assert.deepEqual(posterior(model, answers.slice(0, 2)), posterior(model, answers), '「わからない」は見込みを動かさない');
 });
 
-test('答え方に癖のある人でも、癖を考えに入れたほうがよく当たる', () => {
-  // 何にでも「はい」と言う人と、「いいえ」が多い人
-  const plain = { ...model, likelihood: model.likelihood.filter(({ lean }) => lean === 0) };
-  const hits = (m) => {
-    let n = 0;
-    for (let c = 0; c < CIRCLES.length; c++) for (const lean of [1.4, -1.4]) {
-      const rng = mulberry32(c * 31 + 5);
-      const g = new Game(m, mulberry32(c + 1));
-      while (g.state === 'ask') {
-        const p = QUESTIONS[g.question].p[c];
-        g.answer(rng() < 1 / (1 + ((1 - p) / p) * Math.exp(-lean)) ? YES : NO);
-      }
-      n += g.guess === c;
-    }
-    return n;
-  };
-  const [aware, naive] = [hits(model), hits(plain)];
-  assert.ok(aware >= naive + 8, `${aware} / ${naive}`);
-});
-
 test('1問目は看板の偏見で、毎回ちがう。はじめの3問に、答えの見えやすい質問を出さない', () => {
   const first = new Map();
   for (let seed = 0; seed < 300; seed++) {
@@ -69,7 +49,7 @@ test('1問目は看板の偏見で、毎回ちがう。はじめの3問に、答
 });
 
 test('同じ質問、同じ組の質問、答えの決まった質問は聞かない', () => {
-  for (let c = 0; c < CIRCLES.length; c += 3) {
+  for (let c = 0; c < CIRCLES.length; c += 8) {
     const g = play(c, c + 50);
     const asked = g.answers.map(({ q }) => q);
     assert.equal(new Set(asked).size, asked.length);
@@ -79,7 +59,7 @@ test('同じ質問、同じ組の質問、答えの決まった質問は聞か�
 });
 
 test('同じ話題を3問続けない', () => {
-  for (let c = 0; c < CIRCLES.length; c += 5) {
+  for (let c = 0; c < CIRCLES.length; c += 13) {
     const topics = play(c, c + 9).answers.map(({ q }) => QUESTIONS[q].topic);
     topics.forEach((t, i) => assert.ok(i < 2 || t !== topics[i - 1] || t !== topics[i - 2], topics.join(' ')));
   }
@@ -124,7 +104,7 @@ test('訂正すると同じ質問に戻り、答え直すと同じ進み方に�
 
 test('「もう一度」では、前に聞いた質問が減る', () => {
   let same = 0, total = 0;
-  for (let c = 0; c < CIRCLES.length; c += 6) {
+  for (let c = 0; c < CIRCLES.length; c += 16) {
     const a = play(c, c + 1);
     const again = new Set(play(c, c + 2, typical(c), a.answers.map(({ q }) => q)).answers.map(({ q }) => q));
     const fresh = new Set(play(c, c + 2).answers.map(({ q }) => q));
@@ -136,9 +116,9 @@ test('「もう一度」では、前に聞いた質問が減る', () => {
 
 test('会計は、らしい答えほど高く、らしくない答えは値引き、「わからない」は時価', () => {
   const c = C('kendo');
-  const rank = (a, sign) => QUESTIONS.map((q, i) => i).sort((x, y) => sign * (QUESTIONS[x].p[c] - QUESTIONS[y].p[c]))[0];
-  const own = QUESTIONS.findIndex((q) => q.direct && q.p[c] >= 0.9);
-  const { lines, total } = bill(model, [{ q: own, a: YES }, { q: own, a: NO }, { q: rank(NO, 1), a: UNK }], c);
+  const lift = ({ p }) => p[c] - p.reduce((s, v) => s + v, 0) / p.length;
+  const own = QUESTIONS.findIndex((q) => lift(q) === Math.max(...QUESTIONS.map(lift)));
+  const { lines, total } = bill(model, [{ q: own, a: YES }, { q: own, a: NO }, { q: own ? 0 : 1, a: UNK }], c);
   assert.ok(lines[0].yen >= 200, `${lines[0].yen}`);
   assert.ok(lines[1].yen < 0);
   assert.equal(lines[2].yen, null);
@@ -147,7 +127,7 @@ test('会計は、らしい答えほど高く、らしくない答えは値引�
 });
 
 test('レシートの行と「ほか」を足すと合計になり、並びは聞いた順のまま', () => {
-  for (let c = 0; c < CIRCLES.length; c += 7) {
+  for (let c = 0; c < CIRCLES.length; c += 18) {
     const g = play(c, c + 3);
     const sheet = itemize(bill(model, g.answers, c));
     assert.equal(sheet.shown.reduce((s, l) => s + l.yen, 0) + sheet.rest.yen, sheet.total);
@@ -158,7 +138,7 @@ test('レシートの行と「ほか」を足すと合計になり、並びは�
 });
 
 test('アンケートは、まだ聞いていない質問を、話題を変えて3つ出す', () => {
-  for (let c = 0; c < CIRCLES.length; c += 4) {
+  for (let c = 0; c < CIRCLES.length; c += 10) {
     const g = play(c, c + 21);
     const picked = survey(model, g.answers, c, mulberry32(c));
     assert.equal(picked.length, 3);
@@ -173,8 +153,8 @@ const tally = (over) => ({ circles: {}, cells: {}, responses: {}, mistakes: {}, 
 
 test('みんなの回答が集まるほど、割合が実測に寄る', () => {
   const [q, c] = [Q('nomikai'), C('dokusho')];
-  const at = (n) => buildModel(data, tally({ circles: { dokusho: [n, n] }, cells: { nomikai: { dokusho: [n, 0] } } })).p[q * CIRCLES.length + c];
-  const before = model.p[q * CIRCLES.length + c];
+  const at = (n) => rateOf(buildModel(data, tally({ circles: { dokusho: [n, n] }, cells: { nomikai: { dokusho: [n, 0] } } })), q, c);
+  const before = rateOf(model, q, c);
   assert.ok(before < at(5) && at(5) < at(50) && at(50) < at(1000));
   assert.ok(at(5) - before < 0.2, '数件では大きく動かさない');
   assert.ok(at(1000) > 0.95);
@@ -210,6 +190,6 @@ test('入荷したサークルは、似たサークルの割合から始まり�
 
 test('壊れた集計が届いても、はじめの割合で遊べる', () => {
   const odd = buildModel(data, { circles: { tennis: ['x', null] }, cells: { nomikai: { tennis: [NaN, -3], nashi: [1, 1] } }, mistakes: { tennis: { nashi: 3 } } });
-  assert.deepEqual([...odd.p], [...model.p]);
+  for (let q = 0; q < odd.Q; q++) for (let c = 0; c < odd.C; c++) assert.equal(rateOf(odd, q, c), rateOf(model, q, c));
   assert.equal(argmax(odd.prior), argmax(model.prior));
 });

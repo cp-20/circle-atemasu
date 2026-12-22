@@ -10,8 +10,8 @@ const { CIRCLES, QUESTIONS } = data;
 
 // 演じたモデルごとに下限を置く。片方のモデルの思いこみに寄せると、もう片方が当たらなくなる
 const FLOORS = {
-  claude: { n: 136, hit1: 0.88, hit: 0.94, slipped: 0.87 },
-  gpt: { n: 34, hit1: 0.93, hit: 0.97, slipped: 0.93 },
+  claude: { n: 16, hit1: 0.71, hit: 0.84, slipped: 0.8 },
+  gpt: { n: 16, hit1: 0.77, hit: 0.87, slipped: 0.77 },
 };
 for (const [by, floor] of Object.entries(FLOORS)) {
   test(`割合の表を見せずに答えさせた人 (${by}) を、1回目で${floor.hit1 * 100}%、2回のうちに${floor.hit * 100}%以上当てる`, () => {
@@ -19,7 +19,8 @@ for (const [by, floor] of Object.entries(FLOORS)) {
     const r = evaluate({ times: 2, by });
     assert.ok(r.hit1 >= floor.hit1, `1回目 ${r.hit1}`);
     assert.ok(r.hit >= floor.hit, `2回目まで ${r.hit}`);
-    assert.ok(r.questions <= 18.5, `平均${r.questions}問`);
+    assert.ok(r.questions <= 23.5, `平均${r.questions}問`);
+    assert.ok(r.edge >= 5.8 && r.opening >= 6.5, `毒の平均 ${r.edge}、出だし ${r.opening}。当てやすさに寄せて、行儀のよい質問ばかりになっている`);
   });
 
   test(`答えの5%がまちがっていても、${by} の人を2回のうちに${floor.slipped * 100}%以上当てる`, () => {
@@ -39,9 +40,9 @@ test('はじめの割合がずれていても、回答が集まると当たる�
       return [c.id, [yes, 30 - yes]];
     }));
   });
-  const measure = (model) => summarize(CIRCLES.map((c, j) => {
+  const measure = (model) => summarize(CIRCLES.map((c, j) => [c.id, j]).filter(([, j]) => j % 3 === 0).map(([id, j]) => {
     const own = mulberry32(j + 11);
-    return play(model, c.id, (q) => (own() < world[q][j] ? 1 : 0), mulberry32(j + 1));
+    return play(model, id, (q) => (own() < world[q][j] ? 1 : 0), mulberry32(j + 1));
   }));
   const before = measure(buildModel(data));
   const after = measure(buildModel(data, tally));

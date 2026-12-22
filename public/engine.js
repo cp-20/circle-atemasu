@@ -14,10 +14,13 @@ export const LIMITS = {
   stopAt: 0.95, // 1番手の確率がこれを超えたら会計する
   retryAt: 0.97, // 1度外した後は、残った1番手がほぼ確実になるまで続ける
   opening: 3, // 出だしの問数。笑える偏見を広く選ぶ。答えの見えやすい質問は出さない
+  plainEdge: 4, // 毒がこの強さの質問を基準に、強い物ほど優先して出す (点数に、比を掛ける。出だしは比の2乗)
+  hotUntil: 8, // この問数までは毒を優先したまま。その後は少しずつ弱めて
+  coolAt: 20, // この問数からは毒を見ず、残る候補を絞れるかどうかだけで選ぶ (最後まで優先すると当たりにくい。docs/evaluation.md)
   openBreadth: 0.4, // 出だしの質問は、いちばん良い質問のこの割合までの中から選ぶ (毎回同じ出だしにしない)
   breadth: 0.94, // 出だしの後は、いちばん良い質問のこの割合までの中から選ぶ
-  offRate: 0.4, // 遊びごとに控えに回す質問の割合。広く効く質問が毎回出るのを防ぐ
-  offWeight: 0.5, // 控えに回した質問の点数に掛ける値
+  offRate: 0.5, // 遊びごとに控えに回す質問の割合。広く効く質問が毎回出るのを防ぐ
+  offWeight: 0.2, // 控えに回した質問の点数に掛ける値
   leadAt: 0.18, // 1番手を有力候補とみて、よく取り違える相手との違いを確かめ始める
   minGain: 0.004, // これより絞れない質問しか残っていなければ打ち切る (ビット)
   decisive: 0.08, // これ以上絞れる質問が残っているうちは、確率が高くても会計しない (ビット)
@@ -37,6 +40,8 @@ const priorPower = (misses) => [0.45, 0.5, 1][misses] ?? 1;
 // 実測値と、はじめに置いた割合を混ぜるときの、置いた割合の重み (回答の件数に換算)。
 const CELL_WEIGHT = 20;
 const PRIOR_WEIGHT = 400;
+// 入荷したサークルが借りる割合の刻み (1をこの数に分ける)。
+const BORROW_STEPS = 200;
 
 /** 種から決まる乱数。テストと画面確認で同じ進行を再現するために使う。 */
 export function mulberry32(seed) {
@@ -62,6 +67,7 @@ export function buildModel({ CIRCLES: base, QUESTIONS }, learned = null) {
   // 入荷したサークルは、既存の添字を変えず末尾に足す。
   const extra = (learned?.additions ?? []).filter((c) => count(learned.circles?.[c.id]?.[0]));
   const templates = extra.map((c) => base.flatMap((b, i) => (c.near.includes(b.id) ? [i] : [])));
+  const everyone = base.map((_, i) => i);
   const circles = extra.length ? base.concat(extra) : base;
   const C = circles.length;
   const Q = QUESTIONS.length;
@@ -90,72 +96,81 @@ export function buildModel({ CIRCLES: base, QUESTIONS }, learned = null) {
     return wrong.map(([other, n]) => [index.get(other), n / total]);
   });
 
-  const p = new Float64Array(Q * C);
-  const h = new Float64Array(Q * C); // 答えのエントロピー
-  const likelihood = STYLES.map(([lean, share]) => ({ lean: lean * LEAN, log: Math.log(share), yes: new Float64Array(Q * C), no: new Float64Array(Q * C) }));
-  const same = new Map(); // 割合 → 先に計算したます。対数が重いので、まだ回答の無いますは同じ割合のますから写す
-  const weight = new Float64Array(Q * C); // この割合の裏付けになっている回答の数 (はじめの値を含む)
+  // ますは100万近くあるが、はじめに置いた割合は数十通りしかない。ますには番号だけを置き、対数などの計算結果は番号ごとの表から引く。
+  const cell = new Uint32Array(Q * C);
+  const learnedCells = Object.values(learned?.cells ?? {}).reduce((sum, row) => sum + Object.keys(row).length, 0);
+  const rows = new Set(QUESTIONS.flatMap((q) => [...new Set(q.p)])).size + learnedCells + (extra.length ? BORROW_STEPS + 1 : 0);
+  const column = () => new Float64Array(rows);
+  const table = { p: column(), h: column(), weight: column(), styles: STYLES.map(([lean, share]) => ({ lean: lean * LEAN, log: Math.log(share), yes: column(), no: column() })) };
+  let used = 0;
+  /** この割合と、その裏付けになっている回答の数 weight (はじめの値を含む) を表に足し、番号を返す。 */
+  const enter = (rate, weight) => {
+    const v = clamp(rate);
+    table.p[used] = v;
+    table.h[used] = entropy(v);
+    table.weight[used] = weight;
+    for (const { lean, yes, no } of table.styles) {
+      const said = lean ? clamp(1 / (1 + ((1 - v) / v) * Math.exp(-lean))) : v;
+      yes[used] = Math.log(said) * TRUST;
+      no[used] = Math.log(1 - said) * TRUST;
+    }
+    return used++;
+  };
+  /** 同じ割合を2度計算しない。 */
+  const once = (known, rate, weight) => {
+    let id = known.get(rate);
+    if (id === undefined) known.set(rate, id = enter(rate, weight));
+    return id;
+  };
+  const initial = new Map(), borrowed = new Map();
   const answerRate = new Float64Array(Q);
   QUESTIONS.forEach((q, qi) => {
     const offset = qi * C;
-    const cells = learned?.cells?.[q.id];
     const responses = learned?.responses?.[q.id];
     const answered = CELL_WEIGHT + count(responses?.[0]);
     answerRate[qi] = answered / (answered + count(responses?.[1]));
-    let mean = 0;
-    for (let c = 0; c < C; c++) {
-      const cell = cells?.[circles[c].id];
-      const y = count(cell?.[0]);
-      const n = count(cell?.[1]);
-      let initial, trust;
-      if (c < base.length) {
-        initial = q.p[c];
-        trust = CELL_WEIGHT;
-      } else {
-        // 入荷したばかりのサークルは、似たサークルの学習後の平均を、回答2件分だけ借りる。
-        const group = templates[c - base.length];
-        initial = group.length ? group.reduce((sum, i) => sum + p[offset + i], 0) / group.length : mean / base.length;
-        trust = 2;
-      }
-      const v = clamp((trust * initial + y) / (trust + y + n));
-      if (c < base.length) mean += v;
-      p[offset + c] = v;
-      const from = y + n ? undefined : same.get(v);
-      if (from === undefined) {
-        h[offset + c] = entropy(v);
-        for (const { lean, yes, no } of likelihood) {
-          const said = lean ? clamp(1 / (1 + ((1 - v) / v) * Math.exp(-lean))) : v;
-          yes[offset + c] = Math.log(said) * TRUST;
-          no[offset + c] = Math.log(1 - said) * TRUST;
-        }
-        if (!(y + n)) same.set(v, offset + c);
-      } else {
-        h[offset + c] = h[from];
-        for (const { yes, no } of likelihood) {
-          yes[offset + c] = yes[from];
-          no[offset + c] = no[from];
-        }
-      }
-      weight[offset + c] = trust + y + n;
+    for (let c = 0; c < base.length; c++) cell[offset + c] = once(initial, q.p[c], CELL_WEIGHT);
+    const cells = learned?.cells?.[q.id];
+    // 回答の集まったますだけ、はじめの割合と実測を混ぜた値に置きかえる
+    const mix = (c, id, rate, trust) => {
+      const y = count(cells?.[id]?.[0]), n = count(cells?.[id]?.[1]);
+      if (y + n) cell[offset + c] = enter((trust * rate + y) / (trust + y + n), trust + y + n);
+    };
+    for (const id in cells) {
+      const c = index.get(id);
+      if (c < base.length) mix(c, id, q.p[c], CELL_WEIGHT);
+    }
+    for (let c = base.length; c < C; c++) {
+      // 入荷したばかりのサークルは、似たサークルの学習後の平均を、回答2件分だけ借りる。
+      const near = templates[c - base.length];
+      const group = near.length ? near : everyone;
+      const mean = group.reduce((sum, i) => sum + table.p[cell[offset + i]], 0) / group.length;
+      const rate = Math.round(mean * BORROW_STEPS) / BORROW_STEPS;
+      cell[offset + c] = once(borrowed, rate, 2);
+      mix(c, circles[c].id, rate, 2);
     }
   });
 
   const groups = new Map();
   QUESTIONS.forEach(({ x }, i) => x && groups.set(x, [...(groups.get(x) ?? []), i]));
   const siblings = QUESTIONS.map(({ x }) => groups.get(x) ?? []);
-  return { circles, questions: QUESTIONS, C, Q, prior, logPrior: prior.map(Math.log), p, h, likelihood, weight, answerRate, mistakes, implied, siblings };
+  const appeal = Float64Array.from(QUESTIONS, ({ edge }) => edge / LIMITS.plainEdge);
+  return { circles, questions: QUESTIONS, C, Q, appeal, prior, logPrior: prior.map(Math.log), cell, table, answerRate, mistakes, implied, siblings };
 }
+
+/** そのサークルの人が、その質問に「はい」と答える割合。 */
+export const rateOf = ({ C, cell, table }, q, c) => table.p[cell[q * C + c]];
 
 /** answers: [{ q: 質問の番号, a: YES | NO | UNK }]。excluded: 外れと分かったサークルの番号。 */
 export function posterior(model, answers, excluded = [], power = 1) {
-  const { C, logPrior, likelihood } = model;
-  const styles = likelihood.map(({ log, yes, no }) => {
+  const { C, logPrior, cell, table } = model;
+  const styles = table.styles.map(({ log, yes, no }) => {
     const lp = Float64Array.from(logPrior, (v) => v * power + log);
     for (const { q, a } of answers) {
       if (a === UNK) continue;
       const row = a === YES ? yes : no;
       const off = q * C;
-      for (let c = 0; c < C; c++) lp[c] += row[off + c];
+      for (let c = 0; c < C; c++) lp[c] += row[cell[off + c]];
     }
     for (const c of excluded) lp[c] = -Infinity;
     return lp;
@@ -208,21 +223,21 @@ function settled(model, answers) {
 
 /** 質問ごとの期待情報利得を求める。 */
 function eachChoice(model, post, answers, visit) {
-  const { C, Q, p, h, answerRate } = model;
+  const { C, Q, cell, table: { p, h }, answerRate } = model;
   const weights = comparison(model, post);
   // 見込みの無い候補を先に落とす。順位には影響しない大きさまで。
-  const live = [];
-  for (let c = 0; c < C; c++) if (weights[c] > 1e-5) live.push(c);
+  const live = Int32Array.from({ length: C }, (_, c) => c).filter((c) => weights[c] > 1e-5);
+  const weight = Float64Array.from(live, (c) => weights[c]);
+  const mass = weight.reduce((a, b) => a + b, 0);
   const skip = settled(model, answers);
   for (let q = 0; q < Q; q++) {
     if (skip[q]) continue;
     const off = q * C;
-    let py = 0, conditional = 0, mass = 0;
-    for (const c of live) {
-      const w = weights[c];
-      mass += w;
-      py += w * p[off + c];
-      conditional += w * h[off + c];
+    let py = 0, conditional = 0;
+    for (let k = 0; k < live.length; k++) {
+      const w = weight[k], i = cell[off + live[k]];
+      py += w * p[i];
+      conditional += w * h[i];
     }
     // △のときは候補を絞れないので、○か×をもらえる割合を掛ける。
     visit(q, Math.max(0, entropy(py / mass) - conditional / mass) * answerRate[q], py / mass);
@@ -232,7 +247,7 @@ function eachChoice(model, post, answers, visit) {
 /** 出題前の素点。テストや集計で、話題による調整とは別に比較できる。 */
 export function rankQuestions(model, post, answers) {
   const out = [];
-  eachChoice(model, post, answers, (q, gain, py) => out.push({ q, gain, py, score: gain * model.questions[q].w }));
+  eachChoice(model, post, answers, (q, gain, py) => out.push({ q, gain, py, score: gain * model.appeal[q] }));
   return out.sort((a, b) => b.score - a.score);
 }
 
@@ -247,13 +262,15 @@ function pickQuestion({ model, answers, rng, recent, off }, post, sharp = false)
   // 同じ話題は2問まで。続けて「いいえ」のときも話題を変える。
   const stale = last && (topicOf(answers.at(-2)) === topicOf(last) || (last.a === NO && answers.at(-2)?.a === NO)) ? topicOf(last) : null;
   const minGain = answers.length < LIMITS.minQ ? 0 : LIMITS.minGain;
+  const { hotUntil, coolAt } = LIMITS;
+  const heat = opening ? 2 : Math.min(1, Math.max(0, (coolAt - answers.length) / (coolAt - hotUntil)));
   const scored = [];
   eachChoice(model, post, answers, (q, gain) => {
-    const { w, topic, direct, hook } = model.questions[q];
+    const { topic, direct, hook } = model.questions[q];
     if (gain < minGain || (opening && direct) || (!last && !hook) || topic === stale) return;
     // 最後の確かめと追加の質問は、残る候補の区別だけを考える。
     let score = gain;
-    if (!sharp) score *= opening ? w : Math.sqrt(w);
+    if (!sharp) score *= model.appeal[q] ** heat;
     // 「もう一度」の出だしは変える。後半はそのサークルの決め手をもう一度聞けるようにする。
     if (!sharp && recent.has(q)) score *= opening ? 0.3 : 0.8;
     if (!sharp && off[q]) score *= LIMITS.offWeight;
@@ -282,14 +299,13 @@ const YEN = 130;
  * 「わからない」は時価 (yen が null) で、合計に入れない。
  */
 export function bill(model, answers, circle) {
-  const { C, p, prior } = model;
+  const { prior } = model;
   const crowd = prior.map((v) => v ** 0.45);
   const mass = crowd.reduce((a, b) => a + b, 0);
   const lines = answers.map(({ q, a }) => {
     if (a === UNK) return { q, a, yen: null };
-    const off = q * C;
-    const yes = crowd.reduce((sum, w, c) => sum + w * p[off + c], 0) / mass;
-    const own = p[off + circle];
+    const yes = crowd.reduce((sum, w, c) => sum + w * rateOf(model, q, c), 0) / mass;
+    const own = rateOf(model, q, circle);
     const bits = a === YES ? Math.log2(own / yes) : Math.log2((1 - own) / (1 - yes));
     return { q, a, yen: Math.round((bits * YEN) / 10) * 10 };
   });
@@ -314,20 +330,21 @@ export function itemize({ lines, total }, k = 6) {
  * 同じ人にもう聞いたことと、答えの決まったことは聞かない。
  */
 export function survey(model, answers, circle, rng, k = 3) {
-  const { C, p, h, weight, prior, questions } = model;
+  const { C, cell, table, prior, questions, appeal } = model;
   const skip = settled(model, answers);
   const crowd = (q) => {
     let sum = 0;
-    for (let c = 0; c < C; c++) sum += prior[c] * p[q * C + c];
+    for (let c = 0; c < C; c++) sum += prior[c] * rateOf(model, q, c);
     return sum;
   };
   const scored = [];
   for (let q = 0; q < model.Q; q++) {
     if (skip[q]) continue;
-    const i = q * C + circle;
+    const i = cell[q * C + circle];
+    const own = table.p[i];
     // ほかのサークルと差が付きそうな質問ほど、確かめる価値がある。「はい」が見込めないことばかりは聞かない。
-    const apart = Math.abs(p[i] - crowd(q));
-    scored.push({ q, score: ((h[i] + 0.15) * (apart + 0.1) * (0.35 + p[i])) / Math.sqrt(weight[i]) * (0.7 + 0.6 * rng()) * questions[q].w });
+    const apart = Math.abs(own - crowd(q));
+    scored.push({ q, score: ((table.h[i] + 0.15) * (apart + 0.1) * (0.35 + own)) / Math.sqrt(table.weight[i]) * (0.7 + 0.6 * rng()) * appeal[q] });
   }
   scored.sort((a, b) => b.score - a.score);
   const picked = [];

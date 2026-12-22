@@ -44,13 +44,13 @@ test('はじめの表示に要る転送量は120KBに収まり、質問の表は
   assert.ok(size < 120_000, `${size}バイト`);
   const [, table] = html.match(/<link rel="modulepreload" href="\/(data-[0-9A-Z]{8}\.js)">/);
   assert.match(read('app.js').toString(), new RegExp(`import\\("\\./${table}"\\)`), '先に読む表と、画面が使う表がちがう');
-  assert.ok(brotliCompressSync(read(table)).length < 220_000);
+  assert.ok(brotliCompressSync(read(table)).length < 400_000);
 });
 
 test('画面に出る字が、すべて書体に入っている', () => {
   const have = JSON.parse(readFileSync(new URL('../public/fonts/charset.json', import.meta.url), 'utf8'));
   const need = usedChars(new URL('..', import.meta.url).pathname);
-  for (const face of ['receipt', 'keycap']) {
+  for (const face of ['receipt', 'more', 'keycap']) {
     const missing = [...need[face]].filter((ch) => !have[face].includes(ch));
     assert.deepEqual(missing, [], `${face}: node scripts/subset-fonts.mjs で切り出し直す`);
   }

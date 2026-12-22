@@ -11,7 +11,7 @@ const [out = 'shots', ...only] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const SMALL = { ...PHONE, viewport: { width: 320, height: 568 } };
 const DESK = { viewport: { width: 1280, height: 860 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' };
-const q = (id) => QUESTIONS.findIndex((x) => x.id === id);
+const q = (id) => QUESTIONS.find((x) => x.id === id).no;
 
 const [app, browser] = await Promise.all([startApp(), launch()]);
 const page = (options = PHONE, path) => open(browser, app.origin, options, path);

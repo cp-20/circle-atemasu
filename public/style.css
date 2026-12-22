@@ -17,6 +17,13 @@
   font-display: block;
 }
 
+/* 質問や品名が出てから要る残りの字。はじめの画面を待たせないように分けた (scripts/lib/charset.mjs) */
+@font-face {
+  font-family: 'ReceiptMore';
+  src: url('/fonts/more.woff2') format('woff2');
+  font-display: block;
+}
+
 @font-face {
   font-family: 'Keycap';
   src: url('/fonts/keycap.woff2') format('woff2');
@@ -56,7 +63,7 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --press: cubic-bezier(0.4, 0, 0.6, 1);
 
-  --print: 'Receipt', 'MS Gothic', 'Osaka-Mono', 'Hiragino Kaku Gothic ProN', monospace;
+  --print: 'Receipt', 'ReceiptMore', 'MS Gothic', 'Osaka-Mono', 'Hiragino Kaku Gothic ProN', monospace;
   --cap-face: 'Keycap', 'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
 
   --width: 344px;

@@ -1,7 +1,7 @@
 // 遊びの模擬実験。テストと scripts/simulate.mjs で使う。
 import { readFileSync } from 'node:fs';
 import * as data from '../../data/index.js';
-import { buildModel, Game, mulberry32, survey, NO, UNK, YES } from '../../public/engine.js';
+import { buildModel, Game, LIMITS, mulberry32, survey, NO, UNK, YES } from '../../public/engine.js';
 import { addToTally, emptyTally } from '../../src/tally.js';
 
 const { CIRCLES, QUESTIONS } = data;
@@ -25,7 +25,9 @@ export function play(model, truth, say, rng) {
 export function summarize(results) {
   const n = results.length;
   const rate = (f) => results.filter(f).length / n;
-  return { n, hit1: rate((r) => r.game.hit === 1), hit: rate((r) => r.game.hit > 0), questions: results.reduce((s, r) => s + r.first, 0) / n };
+  const mean = (list) => list.reduce((s, v) => s + v, 0) / list.length;
+  const edges = (from, to) => mean(results.flatMap(({ game }) => game.answers.slice(from, to).map(({ q }) => QUESTIONS[q].edge)));
+  return { n, hit1: rate((r) => r.game.hit === 1), hit: rate((r) => r.game.hit > 0), questions: mean(results.map((r) => r.first)), edge: edges(0), opening: edges(0, LIMITS.opening) };
 }
 
 /** 割合の表を見せずに答えさせた、仮想のサークル経験者。 */
@@ -61,7 +63,7 @@ export function driftedWorld(rng, drift) {
  * 回答が集まるほど当たるようになるかを試す。はじめに置いた割合が実際とずれている世界を作り、
  * その世界の人に遊ばせて、本番と同じ集計で学ぶ。
  */
-export function learn({ rounds = 4, size = 1500, drift = 2, seed = 1, onRound = () => {} } = {}) {
+export function learn({ rounds = 4, size = 2500, drift = 2, seed = 1, onRound = () => {} } = {}) {
   const rng = mulberry32(seed);
   const world = driftedWorld(rng, drift);
   const total = CIRCLES.reduce((s, c) => s + c.prior ** 0.6, 0);
