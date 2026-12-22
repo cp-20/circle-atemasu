@@ -44,8 +44,8 @@ function circleOf(row, community) {
   return added ?? (CIRCLE_IDS.has(row.truth) ? { id: row.truth } : null);
 }
 
-function countAnswer(tally, qid, id, a) {
-  ((tally.cells[qid] ??= {})[id] ??= [0, 0])[a === 1 ? 0 : 1]++;
+function countAnswer(tally, qid, id, a, n = 1) {
+  ((tally.cells[qid] ??= {})[id] ??= [0, 0])[a === 1 ? 0 : 1] += n;
 }
 
 // 正解だけが遅れて届いたときは、遊びの回数や質問の答えやすさを数え直さない。
@@ -119,13 +119,17 @@ export async function aggregate(env, now = Date.now()) {
     if (rows.length < BATCH) break;
   }
   for (let i = 0; (!resume || snap.votes) && i < MAX_BATCHES; i++) {
-    // アンケートは、当たったサークルの割合にだけ足す
+    // アンケートは、当たったサークルの割合にだけ足す。選び直した答えなら、1つ前の答えを引く
     const rows = await env.DB.prepare(
-      'SELECT v.id, v.q, v.a, p.truth FROM votes v JOIN plays p ON p.id = v.play_id WHERE v.id > ?1 ORDER BY v.id LIMIT ?2',
+      `SELECT v.id, v.q, v.a, p.truth, (SELECT a FROM votes WHERE play_id = v.play_id AND q = v.q AND id < v.id ORDER BY id DESC LIMIT 1)
+       FROM votes v JOIN plays p ON p.id = v.play_id WHERE v.id > ?1 ORDER BY v.id LIMIT ?2`,
     ).bind(voted, BATCH).raw();
-    for (const [id, q, a, truth] of rows) {
+    for (const [id, q, a, truth, before] of rows) {
       const circle = QUESTION_IDS.has(q) && circleOf({ truth }, community);
-      if (circle) countAnswer(tally, q, circle.id, a);
+      if (circle) {
+        if (before !== null) countAnswer(tally, q, circle.id, before, -1);
+        countAnswer(tally, q, circle.id, a);
+      }
       voted = id;
     }
     added += rows.length;

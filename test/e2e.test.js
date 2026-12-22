@@ -50,19 +50,24 @@ describe('画面', { concurrency: 6 }, () => {
     assert.deepEqual(p.errors, []);
   });
 
-  test('アンケートの答えを記録し、2度は押せない', async () => {
+  test('アンケートの答えを記録し、何度でも選び直せる', async () => {
     const p = await page();
     await start(p);
     await answerAs(p, 'sado');
     await confirm(p, true);
     const poll = p.locator('.poll').first();
     await poll.locator('[data-vote="1"]').click();
-    assert.equal(await poll.locator('[data-vote="1"]').getAttribute('aria-pressed'), 'true');
-    assert.ok(await poll.locator('[data-vote="0"]').isDisabled());
+    const picked = () => poll.locator('input:checked').evaluateAll((list) => list.map((n) => Number(n.value)));
+    assert.deepEqual(await picked(), [1]);
     assert.match(await vfd(p), /証言/);
     const q = await poll.getAttribute('data-q');
     const id = () => played('sado')[0]?.id;
     assert.ok(await until(() => rows(app.env, 'votes').some((v) => v.play_id === id() && v.q === q && v.a === 1)), 'アンケートが記録されていない');
+    await poll.locator('[data-vote="0"]').click();
+    await poll.locator('[data-vote="1"]').click();
+    await poll.locator('[data-vote="0"]').click();
+    assert.deepEqual(await picked(), [0]);
+    assert.ok(await until(() => rows(app.env, 'votes').filter((v) => v.play_id === id() && v.q === q).at(-1)?.a === 0), '選び直した答えが残っていない');
     assert.deepEqual(p.errors, []);
   });
 
@@ -250,7 +255,7 @@ describe('画面', { concurrency: 6 }, () => {
     const check = async () => {
       const bad = await p.$$eval('button, a, input:not([type="checkbox"]), summary', (list) => list.filter((n) => n.offsetParent).map((n) => {
         const { width, height } = n.getBoundingClientRect();
-        const name = n.getAttribute('aria-label') || n.textContent.trim();
+        const name = n.getAttribute('aria-label') || (n.labels?.[0] ?? n).textContent.trim();
         return [name, Math.round(width), Math.round(height)];
       }).filter(([name, w, h]) => !name || w < 40 || h < 40));
       assert.deepEqual(bad, [], await screen(p));
@@ -276,6 +281,35 @@ describe('画面', { concurrency: 6 }, () => {
     assert.ok((await p.locator('.kept .total').allTextContents()).some((t) => t.trim() === mine));
     assert.equal(await p.locator('#tape').count(), 1);
     assert.deepEqual(p.errors, []);
+  });
+
+  test('音のスイッチは、どの画面にもあり、入と切が見た目と読み上げの両方で分かる', async () => {
+    const p = await page();
+    const state = () => p.$eval('#sound', (n) => [n.getAttribute('aria-checked'), [...n.querySelectorAll('svg')].filter((s) => s.checkVisibility()).map((s) => s.getAttribute('class')).join(), new DOMMatrix(getComputedStyle(n.querySelector('.slide'), '::before').transform).e > 0]);
+    assert.deepEqual(await state(), ['false', 'mute', false]);
+    await start(p);
+    await p.click('#sound');
+    assert.ok(await until(async () => (await state()).join() === 'true,loud,true'), String(await state()));
+    await answerAs(p, 'kendo');
+    await confirm(p, true);
+    assert.ok(await p.isVisible('#sound'));
+    await p.click('#sound');
+    assert.ok(await until(async () => (await state()).join() === 'false,mute,false'), String(await state()));
+    assert.deepEqual(p.errors, []);
+  });
+
+  test('表示器の文は、いちばん狭い画面でも1行に収まる', async () => {
+    const p = await page(SMALL);
+    const source = await (await p.request.get(app.origin + '/app.js')).text();
+    const words = [...source.matchAll(/["'`]([^"'`\n]{2,40})["'`]/g)].map((m) => m[1]).filter((t) => !t.includes('|') && /(です|ます|ません|ました|意見|ませ|どうぞ|会計|ください)$/.test(t)).map((t) => t.replace(/\$\{[^}]*\}/g, '100'));
+    assert.ok(words.length >= 12, String(words.length));
+    const over = await p.evaluate((list) => list.filter((t) => {
+      document.getElementById('vfd-text').textContent = t;
+      const { height } = document.getElementById('vfd-text').getBoundingClientRect();
+      const box = document.getElementById('vfd');
+      return height > 24 || box.scrollWidth > box.clientWidth;
+    }), words);
+    assert.deepEqual(over, []);
   });
 
   test('遊び方を開いて、そこから始められる', async () => {

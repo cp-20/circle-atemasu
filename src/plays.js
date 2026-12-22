@@ -9,6 +9,7 @@ const PID = /^[0-9a-f]{32}$/;
 const MAX_BODY = 4096;
 const MAX_ANSWERS = LIMITS.maxQ + LIMITS.extraQ;
 export const MAX_VOTES = 3; // 1回の遊びに付くアンケートの数
+export const MAX_VOTE_ROWS = 30; // 選び直しも含めて残す行の数
 
 /** 受け取った内容を検査し、保存する形にして返す。おかしければ null。 */
 export function parsePlay(b) {
@@ -106,16 +107,18 @@ export async function postPlay(request, env) {
   return json({ ok: true });
 }
 
-/** アンケートは、当たった遊びにだけ、まだ聞いていない質問を3つまで付けられる。 */
+/** アンケートは、当たった遊びにだけ、まだ聞いていない質問を3つまで付けられる。選び直したら、新しい行を足す。 */
 export async function postVote(request, env) {
   const { body: b, error } = await readBody(request, env);
   if (error) return error;
   if (typeof b?.pid !== 'string' || !PID.test(b.pid) || !QUESTION_IDS.has(b.q) || (b.a !== 0 && b.a !== 1)) return json({ error: 'invalid' }, 400);
   const saved = await env.DB.prepare(
-    `INSERT OR IGNORE INTO votes (play_id, q, a)
+    `INSERT INTO votes (play_id, q, a)
      SELECT id, ?2, ?3 FROM plays WHERE pid = ?1 AND hit > 0
        AND NOT EXISTS (SELECT 1 FROM json_each(plays.answers) WHERE json_extract(value, '$[0]') = ?2)
-       AND (SELECT count(*) FROM votes WHERE play_id = plays.id) < ${MAX_VOTES}`,
+       AND (SELECT count(DISTINCT q) FROM votes WHERE play_id = plays.id AND q <> ?2) < ${MAX_VOTES}
+       AND (SELECT count(*) FROM votes WHERE play_id = plays.id) < ${MAX_VOTE_ROWS}
+       AND ?3 IS NOT (SELECT a FROM votes WHERE play_id = plays.id AND q = ?2 ORDER BY id DESC LIMIT 1)`,
   ).bind(b.pid, b.q, b.a).run();
   return json({ ok: saved.meta.changes > 0 });
 }

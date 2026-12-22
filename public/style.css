@@ -459,6 +459,7 @@ label {
 }
 
 .box {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -468,6 +469,21 @@ label {
   border: 0;
   background: none;
   cursor: pointer;
+}
+
+/* 印字した四角のほうを見せる。押す、選ぶ、読み上げるのは、重ねた本物の選択欄が受けもつ */
+.box input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.box:has(:focus-visible) {
+  outline: 3px solid var(--pen);
 }
 
 .box svg {
@@ -487,17 +503,14 @@ label {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
   opacity: 0;
+  transition: opacity 120ms linear;
 }
 
-.box[aria-pressed='true'] .pen {
+/* 選び直すと、前のチェックがうすれて消え、新しいほうに書く */
+.box :checked ~ svg .pen {
   stroke-dashoffset: 0;
   opacity: 1;
   transition: stroke-dashoffset 220ms cubic-bezier(0.5, 0, 0.3, 1);
-}
-
-.poll:disabled .box {
-  color: inherit;
-  cursor: default;
 }
 
 /* リンクを手で写してもらうときの欄 */
@@ -537,9 +550,16 @@ label {
   background: linear-gradient(var(--body-light), var(--body) 24px);
 }
 
-/* 客に見せる表示器 */
+/* 客に見せる表示器と、その横の音のスイッチ。どの画面でも同じ場所にある */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .vfd {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: space-between;
   height: 40px;
@@ -554,6 +574,65 @@ label {
 
 #vfd-num {
   font-size: 24px;
+}
+
+/* つまみの位置、灯り、絵の3つがそろって変わる。文字だと、今の状態か押した後の状態かを読み分けられない */
+.sound {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  margin: -4px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--legend);
+  cursor: pointer;
+}
+
+.sound svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound[aria-checked='true'] .mute,
+.sound[aria-checked='false'] .loud {
+  display: none;
+}
+
+.slide {
+  width: 44px;
+  height: 24px;
+  border: 4px solid transparent;
+  border-radius: 12px;
+  background: var(--low-side) border-box;
+  box-shadow: inset 0 2px 2px rgb(0 0 0 / 0.24), 0 1px 0 var(--cap);
+}
+
+.slide::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--cap);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  transition: transform 160ms var(--ease);
+}
+
+.sound[aria-checked='true'] .slide {
+  background-color: var(--glass);
+}
+
+.sound[aria-checked='true'] .slide::before {
+  background: var(--glow);
+  transform: translateX(20px);
 }
 
 .keys {

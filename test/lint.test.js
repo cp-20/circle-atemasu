@@ -33,6 +33,8 @@ test('動きと部品の決まりを破ると見つかる', () => {
   assert.match(lintJs('node.animate(f, { iterations: Infinity })')[0], /くり返す/);
   assert.match(lintJs('node.innerHTML = name')[0], /textContent/);
   assert.match(lintHtml('<button class="key">押す</button>')[0], /type/);
+  assert.match(lintHtml('<button type="button" aria-pressed="false">音 切</button>')[0], /role="switch"/);
+  assert.match(lintJs("b.setAttribute('aria-pressed', on)")[0], /type="radio"/);
   assert.match(lintJs('svg(`<g filter="url(#ink)">`)')[0], /固まる/);
   assert.match(lintHtml('<svg viewBox="0 0 1 1"></svg>')[0], /読み上げ/);
 });

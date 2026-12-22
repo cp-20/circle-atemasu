@@ -21,6 +21,9 @@
     <symbol id="i-no" viewBox="0 0 48 48"><path d="M10 10 38 38M38 10 10 38"/></symbol>
     <symbol id="i-unk" viewBox="0 0 48 48"><path d="M24 9 41 39H7Z"/></symbol>
     <symbol id="i-back" viewBox="0 0 48 48"><path d="M18 11 7 22 18 33M8 22H31A9 9 0 0 1 31 40H22"/></symbol>
+    <!-- 音のスイッチ。鳴るときは音の波、鳴らないときはバツが付く -->
+    <symbol id="i-loud" viewBox="0 0 48 48"><path d="M5 18H13L24 9V39L13 30H5Z"/><path d="M32 17A10 10 0 0 1 32 31M38 11A19 19 0 0 1 38 37"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 48 48"><path d="M5 18H13L24 9V39L13 30H5Z"/><path d="M32 18 44 30M44 18 32 30"/></symbol>
     <!-- アンケートに書きこむ、ボールペンのチェック -->
     <symbol id="i-tick" viewBox="0 0 24 24"><path pathLength="1" d="M4 12.5C6.4 14.4 8.2 16.7 9.6 19.6 12.4 12.6 16 7.4 21.4 2.6"/></symbol>
   </defs>
@@ -52,12 +55,18 @@
   <section class="register" id="register" aria-label="レジ">
     <div class="slot" aria-hidden="true"></div>
     <div class="panel">
-      <div class="vfd" id="vfd" role="status"><span id="vfd-text">いらっしゃいませ</span><span id="vfd-num"></span></div>
+      <div class="head">
+        <div class="vfd" id="vfd" role="status"><span id="vfd-text">いらっしゃいませ</span><span id="vfd-num"></span></div>
+        <button class="sound" id="sound" type="button" role="switch" aria-checked="false" aria-label="音">
+          <svg class="mute" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-mute"/></svg>
+          <svg class="loud" viewBox="0 0 48 48" aria-hidden="true"><use href="#i-loud"/></svg>
+          <span class="slide"></span>
+        </button>
+      </div>
 
       <div class="keys" data-set="cover">
         <button class="key key-go wide" id="start" type="button">はじめる</button>
-        <button class="key key-low" id="about-open" type="button" aria-haspopup="dialog">遊び方</button>
-        <button class="key key-low" id="sound" type="button" aria-pressed="false">音 切</button>
+        <button class="key key-low wide" id="about-open" type="button" aria-haspopup="dialog">遊び方</button>
         <noscript><p>JavaScript を有効にすると遊べます</p></noscript>
       </div>
 

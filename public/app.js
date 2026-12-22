@@ -47,6 +47,7 @@ let model;
 let game = null;
 let playId = '';
 let saved = Promise.resolve(false); // いまの遊びを記録できたか。アンケートは、記録が済んでから送る
+let voting = Promise.resolve(); // アンケートの送信。前の答えが届いてから次を送る
 let busy = false;
 
 // ---- 小さな道具 ----
@@ -511,31 +512,30 @@ async function press(node) {
 /** 当たったサークルについて、まだ回答の少ない質問を聞く。答えは次の人の予想に使う。 */
 function poll(q, circle) {
   const { id, q: text } = data.QUESTIONS[q];
-  const box = (a, label) => h('button', { type: 'button', class: 'box', 'data-vote': a, 'aria-pressed': 'false' },
+  const box = (a, label) => h('label', { class: 'box', 'data-vote': a }, h('input', { type: 'radio', name: `poll-${id}`, value: a }),
     svg('<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="16" height="16"/><use href="#i-tick" class="pen"/></svg>'), label);
   const boxes = h('div', { class: 'boxes' }, box(YES, 'はい'), box(NO, 'いいえ'));
   const node = h('fieldset', { class: 'poll', 'data-q': id }, h('legend', {}, data.plain(text)), boxes);
-  boxes.addEventListener('click', (e) => {
-    const b = e.target.closest('.box');
-    if (!b || node.disabled) return;
-    const a = Number(b.dataset.vote);
-    b.setAttribute('aria-pressed', 'true');
-    node.disabled = true;
+  boxes.addEventListener('change', (e) => {
+    const a = Number(e.target.value);
     tick();
     sound.keySound();
     const [yes, no] = learned?.cells?.[id]?.[circle.id] ?? [0, 0];
     const total = yes + no + 1;
     const same = (a === YES ? yes : no) + 1;
-    show(total >= MIN_VOTES ? `同じサークルの${Math.round((same / total) * 100)}%が同意見` : `${total}人目の証言です`);
-    vote(id, a);
+    show(total >= MIN_VOTES ? `仲間の${Math.round((same / total) * 100)}%が同意見` : `${total}人目の証言です`);
+    vote(id, a, e.target);
   });
   return node;
 }
 
-async function vote(q, a) {
+/** 選び直しが先に届かないよう、1つずつ順に送る。送る前に選び直されていたら、その答えは送らない。 */
+function vote(q, a, input) {
   const pid = playId;
-  if (!await saved) return;
-  fetch('/api/votes', post({ pid, q, a })).catch(() => {});
+  const play = saved;
+  voting = voting.then(async () => {
+    if (input.checked && await play) await fetch('/api/votes', post({ pid, q, a }));
+  }).catch(() => {});
 }
 
 // ---- 共有 ----
@@ -595,7 +595,7 @@ function showLink(url) {
   input.focus();
   input.select();
   input.scrollIntoView({ block: 'center' });
-  show('この欄をコピーしてください');
+  show('この欄からどうぞ');
 }
 
 // ---- 正解を教えてもらう ----
@@ -694,7 +694,7 @@ async function loadLearned() {
     $('arrivals').hidden = !arrivals.length;
     $('arrivals').textContent = `新入荷は、${arrivals.join('、')}`;
     const decided = next.hit1 + next.hit2 + next.miss;
-    if (!game && decided >= MIN_PLAYS) show(`${decided.toLocaleString('ja-JP')}人を会計`, `的中${Math.round(((next.hit1 + next.hit2) / decided) * 100)}%`);
+    if (!game && decided >= MIN_PLAYS) show(`会計${decided.toLocaleString('ja-JP')}人`, `的中${Math.round(((next.hit1 + next.hit2) / decided) * 100)}%`);
   } catch {
     refreshAt = 0; // 前回の集計で遊び続け、次に始めるときにもう一度取りに行く。
   }
@@ -747,8 +747,7 @@ function init() {
     sound.setSound(on);
     sound.keySound();
     tick();
-    el.sound.textContent = on ? '音 入' : '音 切'; // 刻印
-    el.sound.setAttribute('aria-pressed', on);
+    el.sound.setAttribute('aria-checked', on);
   });
   // はい、いいえ、わからないは、質問への答えにも、会計が合っているかの答えにも使う
   const respond = (key) => {

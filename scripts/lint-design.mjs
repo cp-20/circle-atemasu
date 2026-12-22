@@ -6,7 +6,7 @@ import * as data from '../data/index.js';
 /** 色を使ってよい場所。色の意味が増えると、赤い判子や黄色いキーが目印にならなくなる。 */
 const ROLES = {
   '--red': /^$/, // 判子の絵だけ (scripts/make-og.mjs)
-  '--pen': /^(\.pen|:focus-visible|\.box:hover)$/,
+  '--pen': /^(\.pen|:focus-visible|\.box:hover|\.box:has\(:focus-visible\))$/,
   '--go': /^\.key-(yes|go)$/,
 };
 const CONTRAST = [
@@ -75,8 +75,11 @@ export function lintCss(css) {
   return bad;
 }
 
+const PRESSED = '押した状態を残すキーは、今の状態か押した後の状態かを読み分けられない。入と切は role="switch"、1つ選ぶ物は input type="radio" にする (aria-pressed)';
+
 export function lintJs(js) {
   const bad = [];
+  if (/aria-pressed/.test(js)) bad.push(PRESSED);
   if (/iterations:\s*Infinity|setInterval\(/.test(js)) bad.push('くり返す動きは使わない');
   if (/\.innerHTML\s*=(?!\s*html;)/.test(js)) bad.push('文字は textContent で入れる (innerHTML は、固定の SVG を作る svg() の中だけ)');
   if (/filter="url\(|<filter\b/.test(js)) bad.push('SVG のフィルターは動きのコマごとに計算されて固まるので、先に描いた絵を使う');
@@ -93,6 +96,7 @@ export function lintHtml(html) {
   for (const [tag] of html.matchAll(/<svg\b[^>]*>/g)) if (!/aria-hidden|role="img"/.test(tag)) bad.push(`読み上げの指定が無い絵: ${tag}`);
   for (const [tag] of html.matchAll(/<a\b[^>]*target="_blank"[^>]*>/g)) if (!/noopener/.test(tag)) bad.push(`noopener が無い: ${tag}`);
   if (/<filter\b|feTurbulence/.test(html)) bad.push('SVG のフィルターは動きのコマごとに計算されて固まるので、先に描いた絵を使う');
+  if (/aria-pressed/.test(html)) bad.push(PRESSED);
   if (/ style="/.test(html)) bad.push('見た目は style.css に書く');
   return bad;
 }

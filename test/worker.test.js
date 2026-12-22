@@ -1,7 +1,7 @@
 // 記録、アンケート、集計、入荷、共有ページ。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_VOTES, parsePlay } from '../src/plays.js';
+import { MAX_VOTE_ROWS, MAX_VOTES, parsePlay } from '../src/plays.js';
 import { aggregate, emptyTally, packTally } from '../src/tally.js';
 import worker from '../src/worker.js';
 import * as data from '../data/index.js';
@@ -91,14 +91,18 @@ test('アンケートは、当たった遊びに、聞いていない質問だ�
   await post(env, '/api/plays', play);
   assert.equal(await vote(ids[0]), false, '遊びの中で答えた質問は受けとらない');
   assert.equal(await vote(ids[20]), true);
-  assert.equal(await vote(ids[20], 0), false, '同じ質問には1度だけ');
+  assert.equal(await vote(ids[20]), false, '同じ答えは2度残さない');
+  assert.equal(await vote(ids[20], 0), true, '選び直せる');
   for (let i = 1; i < MAX_VOTES; i++) assert.equal(await vote(ids[20 + i]), true);
   assert.equal(await vote(ids[30]), false, '4つ目は受けとらない');
+  assert.equal(await vote(ids[20]), true, '3つ答えた後も選び直せる');
   const lost = miss();
   await post(env, '/api/plays', lost);
   assert.equal(await vote(ids[20], 1, lost.pid), false, '外れた遊びには付けない');
   for (const bad of [{ q: 'nope', a: 1 }, { q: ids[0], a: -1 }, { q: ids[0] }]) assert.equal((await post(env, '/api/votes', { pid: play.pid, ...bad })).status, 400);
-  assert.equal(rows(env, 'votes').length, MAX_VOTES);
+  assert.equal(rows(env, 'votes').length, MAX_VOTES + 2);
+  for (let i = 0; i < MAX_VOTE_ROWS; i++) await vote(ids[20], i % 2);
+  assert.equal(rows(env, 'votes').length, MAX_VOTE_ROWS, '送り続けても、残す行の数は増えない');
 });
 
 test('記録とアンケートを数え上げ、推論に混ぜられる形で返す', async () => {
@@ -208,6 +212,26 @@ test('大学名や人名に見える名前は、同意があっても公開の�
     await post(env, '/api/plays', miss({ guesses: ['kendo', 'event'], truth: 'other', other, propose: true }));
   }
   assert.deepEqual(rows(env).map((r) => r.suggested_name), Array(6).fill(null));
+});
+
+test('アンケートを選び直すと、もう数えた後でも、新しい答えだけが割合に残る', async () => {
+  const env = makeEnv();
+  const play = hit();
+  await post(env, '/api/plays', play);
+  const vote = (q, a) => post(env, '/api/votes', { pid: play.pid, q, a });
+  const cell = async (q) => (await model(env)).cells[q].tennis;
+  await vote(ids[20], 1);
+  await vote(ids[21], 0);
+  await vote(ids[21], 1); // 数える前に選び直す
+  await aggregate(env, later());
+  assert.deepEqual([await cell(ids[20]), await cell(ids[21])], [[1, 0], [1, 0]]);
+  await vote(ids[20], 0); // 数えた後に選び直す
+  await aggregate(env, later());
+  assert.deepEqual([await cell(ids[20]), await cell(ids[21])], [[0, 1], [1, 0]]);
+  const kept = await model(env);
+  env.DB.raw.prepare(`UPDATE snapshot SET body = ''`).run();
+  await aggregate(env, later());
+  assert.deepEqual((await model(env)).cells, kept.cells, 'はじめから数え直しても同じになる');
 });
 
 test('集計は、詰めて戻しても変わらず、100万回遊ばれてもD1の1行に入る', () => {
