@@ -8,21 +8,28 @@ import { emptyTally } from '../src/tally.js';
 
 const { CIRCLES, QUESTIONS } = data;
 
-test('割合の表を見せずに答えさせた人を、1回目で88%、2回のうちに94%以上当てる', () => {
-  assert.equal(people().length, 136);
-  const r = evaluate({ times: 1 });
-  assert.ok(r.hit1 >= 0.88, `1回目 ${r.hit1}`);
-  assert.ok(r.hit >= 0.94, `2回目まで ${r.hit}`);
-  assert.ok(r.questions <= 18.5, `平均${r.questions}問`);
-});
+// 演じたモデルごとに下限を置く。片方のモデルの思いこみに寄せると、もう片方が当たらなくなる
+const FLOORS = {
+  claude: { n: 136, hit1: 0.88, hit: 0.94, slipped: 0.87 },
+  gpt: { n: 34, hit1: 0.93, hit: 0.97, slipped: 0.93 },
+};
+for (const [by, floor] of Object.entries(FLOORS)) {
+  test(`割合の表を見せずに答えさせた人 (${by}) を、1回目で${floor.hit1 * 100}%、2回のうちに${floor.hit * 100}%以上当てる`, () => {
+    assert.equal(people().filter((p) => p.by === by).length, floor.n);
+    const r = evaluate({ times: 2, by });
+    assert.ok(r.hit1 >= floor.hit1, `1回目 ${r.hit1}`);
+    assert.ok(r.hit >= floor.hit, `2回目まで ${r.hit}`);
+    assert.ok(r.questions <= 18.5, `平均${r.questions}問`);
+  });
 
-test('答えの5%がまちがっていても、2回のうちに85%以上当てる', () => {
-  assert.ok(evaluate({ times: 1, slip: 0.05 }).hit >= 0.85);
-});
+  test(`答えの5%がまちがっていても、${by} の人を2回のうちに${floor.slipped * 100}%以上当てる`, () => {
+    assert.ok(evaluate({ times: 2, slip: 0.05, by }).hit >= floor.slipped);
+  });
+}
 
 test('はじめの割合がずれていても、回答が集まると当たるようになる', () => {
   const rng = mulberry32(3);
-  const world = driftedWorld(rng, 1.6);
+  const world = driftedWorld(rng, 2.4);
   const tally = { ...emptyTally(), circles: Object.fromEntries(CIRCLES.map((c) => [c.id, [60, 50]])) };
   // どのますにも30人分の回答が集まったとする
   QUESTIONS.forEach((q, i) => {

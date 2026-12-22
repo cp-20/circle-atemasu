@@ -11,7 +11,7 @@ export const LIMITS = {
   minQ: 6, // これより少ない質問では会計しない
   maxQ: 25, // 1回目の会計までの上限
   extraQ: 5, // 外れたあとに足す質問の上限
-  stopAt: 0.9, // 1番手の確率がこれを超えたら会計する
+  stopAt: 0.95, // 1番手の確率がこれを超えたら会計する
   retryAt: 0.97, // 1度外した後は、残った1番手がほぼ確実になるまで続ける
   opening: 3, // 出だしの問数。笑える偏見を広く選ぶ。答えの見えやすい質問は出さない
   openBreadth: 0.4, // 出だしの質問は、いちばん良い質問のこの割合までの中から選ぶ (毎回同じ出だしにしない)
@@ -20,8 +20,8 @@ export const LIMITS = {
   offWeight: 0.5, // 控えに回した質問の点数に掛ける値
   leadAt: 0.18, // 1番手を有力候補とみて、よく取り違える相手との違いを確かめ始める
   minGain: 0.004, // これより絞れない質問しか残っていなければ打ち切る (ビット)
-  decisive: 0.16, // これ以上絞れる質問が残っているうちは、確率が高くても会計しない (ビット)
-  sure: 0.98, // 1番手の確率がこれを超えたら、確かめの質問も省く
+  decisive: 0.08, // これ以上絞れる質問が残っているうちは、確率が高くても会計しない (ビット)
+  sure: 0.99, // 1番手の確率がこれを超えたら、確かめの質問も省く
 };
 
 // 押しまちがいや、割合の表の見落としのぶん。どちらの答えも最低これだけは残す。
@@ -93,6 +93,7 @@ export function buildModel({ CIRCLES: base, QUESTIONS }, learned = null) {
   const p = new Float64Array(Q * C);
   const h = new Float64Array(Q * C); // 答えのエントロピー
   const likelihood = STYLES.map(([lean, share]) => ({ lean: lean * LEAN, log: Math.log(share), yes: new Float64Array(Q * C), no: new Float64Array(Q * C) }));
+  const same = new Map(); // 割合 → 先に計算したます。対数が重いので、まだ回答の無いますは同じ割合のますから写す
   const weight = new Float64Array(Q * C); // この割合の裏付けになっている回答の数 (はじめの値を含む)
   const answerRate = new Float64Array(Q);
   QUESTIONS.forEach((q, qi) => {
@@ -119,11 +120,21 @@ export function buildModel({ CIRCLES: base, QUESTIONS }, learned = null) {
       const v = clamp((trust * initial + y) / (trust + y + n));
       if (c < base.length) mean += v;
       p[offset + c] = v;
-      h[offset + c] = entropy(v);
-      for (const { lean, yes, no } of likelihood) {
-        const said = lean ? clamp(1 / (1 + ((1 - v) / v) * Math.exp(-lean))) : v;
-        yes[offset + c] = Math.log(said) * TRUST;
-        no[offset + c] = Math.log(1 - said) * TRUST;
+      const from = y + n ? undefined : same.get(v);
+      if (from === undefined) {
+        h[offset + c] = entropy(v);
+        for (const { lean, yes, no } of likelihood) {
+          const said = lean ? clamp(1 / (1 + ((1 - v) / v) * Math.exp(-lean))) : v;
+          yes[offset + c] = Math.log(said) * TRUST;
+          no[offset + c] = Math.log(1 - said) * TRUST;
+        }
+        if (!(y + n)) same.set(v, offset + c);
+      } else {
+        h[offset + c] = h[from];
+        for (const { yes, no } of likelihood) {
+          yes[offset + c] = yes[from];
+          no[offset + c] = no[from];
+        }
       }
       weight[offset + c] = trust + y + n;
     }

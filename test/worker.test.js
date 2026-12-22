@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_VOTES, parsePlay } from '../src/plays.js';
-import { aggregate, emptyTally } from '../src/tally.js';
+import { aggregate, emptyTally, packTally } from '../src/tally.js';
 import worker from '../src/worker.js';
 import * as data from '../data/index.js';
 import { buildModel, LIMITS } from '../public/engine.js';
@@ -208,6 +208,15 @@ test('大学名や人名に見える名前は、同意があっても公開の�
     await post(env, '/api/plays', miss({ guesses: ['kendo', 'event'], truth: 'other', other, propose: true }));
   }
   assert.deepEqual(rows(env).map((r) => r.suggested_name), Array(6).fill(null));
+});
+
+test('集計は、詰めて戻しても変わらず、100万回遊ばれてもD1の1行に入る', () => {
+  const sparse = { cells: { a: { tennis: [1, 0], kendo: [2, 3] }, b: { kendo: [0, 4] }, c: { tennis: [5, 6], judo: [7, 0] }, d: {} } };
+  assert.deepEqual(unpackTally(JSON.parse(packTally(sparse))), sparse);
+  // 100万回で、1ますに平均65人分の答えが付く。余裕を見て、全部のますに100人分を入れ、取り違えも全組を埋める
+  const each = (value) => Object.fromEntries(CIRCLES.map((c) => [c.id, value]));
+  const full = { ...emptyTally(), circles: each([9999, 9999]), mistakes: each(each(99)), responses: Object.fromEntries(ids.map((id) => [id, [9999, 999]])), cells: Object.fromEntries(ids.map((id) => [id, each([65, 35])])) };
+  assert.ok(packTally(full).length < 2_000_000, `${packTally(full).length}字`);
 });
 
 test('数え方の版を変えたら、はじめから数え直す', async () => {

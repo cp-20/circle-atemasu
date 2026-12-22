@@ -34,15 +34,15 @@ export function people() {
   const at = new Map(order.map((id, i) => [id, i]));
   const column = QUESTIONS.map((q) => at.get(q.id));
   return readFileSync(new URL('../../test/fixtures/people.txt', import.meta.url), 'utf8').trim().split('\n').slice(1).map((line) => {
-    const [circle, answers] = line.split(' ');
+    const [by, circle, answers] = line.split(' ');
     // あとから足した質問には「わからない」と答える
-    return { circle, say: (q) => ({ y: YES, n: NO })[answers[column[q]]] ?? UNK };
+    return { by, circle, say: (q) => ({ y: YES, n: NO })[answers[column[q]]] ?? UNK };
   });
 }
 
-/** 仮想のサークル経験者に遊ばせる。slip は、押しまちがいや思いちがいの割合。 */
-export function evaluate({ times = 4, slip = 0, model = buildModel(data) } = {}) {
-  return summarize(people().flatMap(({ circle, say }, i) => Array.from({ length: times }, (_, r) => {
+/** 仮想のサークル経験者に遊ばせる。slip は、押しまちがいや思いちがいの割合。by は、演じたモデルで絞るとき。 */
+export function evaluate({ times = 4, slip = 0, by = null, model = buildModel(data) } = {}) {
+  return summarize(people().filter((p) => !by || p.by === by).flatMap(({ circle, say }, i) => Array.from({ length: times }, (_, r) => {
     const wrong = mulberry32(i * 77 + r + 3);
     return play(model, circle, (q) => {
       const a = say(q);
@@ -61,7 +61,7 @@ export function driftedWorld(rng, drift) {
  * 回答が集まるほど当たるようになるかを試す。はじめに置いた割合が実際とずれている世界を作り、
  * その世界の人に遊ばせて、本番と同じ集計で学ぶ。
  */
-export function learn({ rounds = 5, size = 1000, drift = 1.2, seed = 1, onRound = () => {} } = {}) {
+export function learn({ rounds = 4, size = 1500, drift = 2, seed = 1, onRound = () => {} } = {}) {
   const rng = mulberry32(seed);
   const world = driftedWorld(rng, drift);
   const total = CIRCLES.reduce((s, c) => s + c.prior ** 0.6, 0);

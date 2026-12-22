@@ -6,7 +6,7 @@ import { additions, aggregationInputs, candidateFor, communityId } from './learn
 const SETTLE_MS = 120_000; // 外れたあとに正解が届くのを待つ時間。これより新しい記録は、次の回に数える
 const BATCH = 2000;
 const MAX_BATCHES = 10;
-const TALLY_VERSION = 1; // 数え方や名前の対応を変えたら上げ、保存済みの記録を読み直す
+const TALLY_VERSION = 2; // 数え方、詰め方、名前の対応を変えたら上げ、保存済みの記録を読み直す
 
 /**
  * n: 数えた遊びの数。hit1 / hit2 / miss: 1回目で的中、2回目で的中、外れ。
@@ -64,6 +64,11 @@ function learnTruth(tally, row, community, answers) {
     wrong[id] = (wrong[id] ?? 0) + 1;
   }
   for (const [qid, a] of answers) if (a !== -1) countAnswer(tally, qid, id, a);
+}
+
+/** 保存と配信に使う JSON。 */
+export function packTally({ cells, ...rest }) {
+  return JSON.stringify({ ...rest, ...packCells(cells) });
 }
 
 function readSnapshot(body) {
@@ -136,7 +141,7 @@ export async function aggregate(env, now = Date.now()) {
      WHERE id = 1 AND last_play_id = ?4 AND last_correction_id = ?9 AND last_vote_id = ?11 AND (?5 = 0 OR ?5 = (
        SELECT COUNT(*) FROM plays WHERE id > ?6 AND id <= ?1 AND truth IS NULL AND created_at < ?7
      ))`,
-  ).bind(last, tally.at, JSON.stringify({ ...tally, ...packCells(tally.cells) }), snap.last_play_id, unanswered, start, before,
+  ).bind(last, tally.at, packTally(tally), snap.last_play_id, unanswered, start, before,
     resume ? corrected : null, snap.last_correction_id, voted, snap.last_vote_id).run();
   return saved.meta.changes ? added : 0;
 }

@@ -1,30 +1,38 @@
 // 集計のうち、いちばん大きい「質問 × サークル」の表の詰め方。Worker が保存と配信に、画面が読みこみに使う。
 //
-// 遊びが増えると9万ますを超える。サークルの id をくり返すと D1 の1行の上限 (2MB) に近づくので、
-// サークルは columns の番号で指し、質問ごとに [番号, はい, いいえ, 番号, はい, いいえ, ...] と並べる。
+// 遊びが増えると27万ますを超え、D1 の1行の上限 (2MB) に近づく。サークルの名前も番号も書かず、質問ごとに、
+// columns の順で [はい, いいえ, はい, いいえ, ...] と並べる。回答の無いサークルは、続く数を負の数1つで表して飛ばす。
 
 /** { [質問id]: { [サークルid]: [はい, いいえ] } } を詰める。 */
 export function packCells(cells) {
-  const columns = [];
-  const at = new Map();
-  const packed = {};
+  const columns = [...new Set(Object.values(cells).flatMap(Object.keys))];
+  const rows = {};
   for (const [q, row] of Object.entries(cells)) {
-    const out = (packed[q] = []);
-    for (const [id, [yes, no]] of Object.entries(row)) {
-      if (!at.has(id)) at.set(id, columns.push(id) - 1);
-      out.push(at.get(id), yes, no);
+    const out = (rows[q] = []);
+    let skipped = 0;
+    for (const id of columns) {
+      if (!row[id]) {
+        skipped++;
+        continue;
+      }
+      if (skipped) out.push(-skipped);
+      skipped = 0;
+      out.push(...row[id]);
     }
   }
-  return { columns, cells: packed };
+  return { columns, rows };
 }
 
 /** 保存した集計を、cells を引ける形にして返す。元の値は変えない。 */
 export function unpackTally(tally) {
-  const { columns = [], ...rest } = tally;
+  const { columns = [], rows = {}, ...rest } = tally;
   const cells = {};
-  for (const [q, row] of Object.entries(tally.cells ?? {})) {
+  for (const [q, row] of Object.entries(rows)) {
     const out = (cells[q] = {});
-    for (let i = 0; i + 2 < row.length; i += 3) if (columns[row[i]] !== undefined) out[columns[row[i]]] = [row[i + 1], row[i + 2]];
+    for (let i = 0, c = 0; i < row.length;) {
+      if (row[i] < 0) c -= row[i++];
+      else out[columns[c++]] = [row[i++], row[i++]];
+    }
   }
   return { ...rest, cells };
 }
