@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "circle-atemasu",
+  "main": "src/worker.js",
+  "minify": true,
+  "alias": { "#catalog": "./dist/catalog.json" },
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": {
+    "command": "node scripts/build.mjs",
+    "watch_dir": ["public", "data", "src", "scripts"]
+  },
+  "assets": {
+    "directory": "./dist/site",
+    "binding": "ASSETS",
+    // 画面の HTML は Worker を通し、共有用の見出しと画像の指定を入れる。ほかのファイルはそのまま配る
+    "run_worker_first": ["/", "/r/*", "/card/*", "/api/*"]
+  },
+  // 公開先。変えるときは src/metadata.js の ORIGIN も変える
+  "routes": [{ "pattern": "circle.cp20.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "circle-atemasu", "database_id": "5d515bcc-b82e-40d6-ab28-bad418829dce", "migrations_dir": "migrations" }
+  ],
+  // 10分ごとに、記録を数え上げる
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // POST /api/plays と /api/votes: 同じ送り元から1分に40回まで (1回の遊びで最大5回送る)
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "2201", "simple": { "limit": 40, "period": 60 } }],
+  "observability": { "enabled": true }
+}

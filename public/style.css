@@ -1,0 +1,912 @@
+/*
+ * 大学のサークル、偏見で当てます
+ *
+ * 会計皿の上に、レジからレシートが出てくる。見た目の決まり (scripts/lint-design.mjs が検査する):
+ * - 紙に印字するものは感熱紙の1色と1書体 (DotGothic16)。大きさは8pxの倍数 (書体の点が画面の点にそろう大きさ) で、強調は倍角と白黒反転だけ
+ * - 機械の部品 (キー) の刻印は丸ゴシック。黄色のキーは、押すと先へ進むものだけ
+ * - 赤は店のゴム印だけ、青は客のボールペンだけに使う
+ * - 機械からの返事は、全部、表示器に出す (吹き出しや通知を別に作らない)
+ * - 余白と大きさは 4px の倍数
+ * - 動かすのは transform / opacity / 線の出かた / 色だけ。くり返す動きは使わない
+ * - 紙は、かならず口から出て、上へ送られる。現れたり消えたりしない
+ */
+
+@font-face {
+  font-family: 'Receipt';
+  src: url('/fonts/receipt.woff2') format('woff2');
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'Keycap';
+  src: url('/fonts/keycap.woff2') format('woff2');
+  font-weight: 700;
+  font-display: block;
+}
+
+:root {
+  color-scheme: light;
+
+  --tray: #14694f;
+  --tray-light: #1d7a5e;
+  --tray-dark: #0c5540;
+  --paper: #fbfaf6;
+  --paper-shade: #e9e7df;
+  --ink: #26272f;
+  --ink-2: #5b5c66;
+  --ink-3: #6d6e78;
+  --dash: rgb(38 39 47 / 0.5);
+  --body: #ebe7dc;
+  --body-light: #f8f5ec;
+  --body-dark: #cbc5b5;
+  --slot: #24241f;
+  --steel: #a9a89f;
+  --cap: #fffdf6;
+  --cap-side: #bdb6a4;
+  --low: #dcd7c9;
+  --low-side: #aba491;
+  --go: #ffc935;
+  --go-side: #c48d0c;
+  --legend: #2f2c25;
+  --glass: #142320;
+  --glow: #93f3d1;
+  --red: #d2301e;
+  --pen: #1f4fa8;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --press: cubic-bezier(0.4, 0, 0.6, 1);
+
+  --print: 'Receipt', 'MS Gothic', 'Osaka-Mono', 'Hiragino Kaku Gothic ProN', monospace;
+  --cap-face: 'Keycap', 'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif;
+
+  --width: 344px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* 会計皿。小銭がすべらない、ゴムの突起が並んでいる */
+body {
+  line-break: strict; /* 行の頭に「ー」や小さい字を置かない */
+  word-break: auto-phrase; /* 文節で折り返す。対応していないブラウザでは、ふつうの折り返しになる */
+  height: 100%;
+  margin: 0;
+  background-color: var(--tray);
+  background-image:
+    radial-gradient(circle at 50% 42%, var(--tray-light) 0 3px, transparent 4px),
+    radial-gradient(circle at 50% 58%, var(--tray-dark) 0 4px, transparent 5px);
+  background-position: 50% 0;
+  background-size: 20px 20px;
+  color: var(--ink);
+  font-family: var(--print);
+  font-size: 16px;
+  line-height: 24px;
+  overscroll-behavior: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+a,
+label {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 3px solid var(--pen);
+  outline-offset: 2px;
+}
+
+.defs {
+  position: absolute;
+}
+
+.ph {
+  display: inline-block;
+}
+
+.still *,
+.still *::before,
+.still *::after {
+  transition: none !important;
+}
+
+.shop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* ---- 紙 ---- */
+
+.tray {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 切ったレシートは皿に置かれ、指で送って読める */
+.tray.open {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.tray.open::-webkit-scrollbar {
+  display: none;
+}
+
+.tray.open .roll {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  margin: 24px auto 32px;
+  translate: none;
+}
+
+/* 印字中は、紙の下端がいつもレジの口にある */
+.roll {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: min(var(--width), calc(100vw - 32px));
+  translate: -50% 0;
+  isolation: isolate; /* 判子の赤は、皿ではなく紙とだけ混ざる */
+}
+
+.paper {
+  position: relative;
+  padding-top: 4px;
+}
+
+.tape {
+  padding: 16px 20px 20px;
+  background: linear-gradient(90deg, var(--paper-shade), var(--paper) 5% 95%, var(--paper-shade));
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.16), 0 8px 16px rgb(0 0 0 / 0.14);
+}
+
+/* 端のギザギザは、レジの刃で切った跡。上は前の客のとき、下は自分のとき */
+.paper::before,
+.paper.cut::after,
+.about::before,
+.about::after {
+  position: relative; /* 紙の影より手前に出す */
+  content: '';
+  display: block;
+  height: 4px;
+  background: var(--paper);
+  -webkit-mask: conic-gradient(from 135deg at top, #000 90deg, transparent 0) 50% 0 / 8px 4px repeat-x;
+  mask: conic-gradient(from 135deg at top, #000 90deg, transparent 0) 50% 0 / 8px 4px repeat-x;
+}
+
+.paper::before {
+  margin-top: -4px;
+}
+
+.paper.cut::after,
+.about::after {
+  rotate: 180deg;
+}
+
+.rule {
+  height: 24px;
+  background: linear-gradient(90deg, var(--dash) 0 4px, transparent 0) 0 11px / 8px 2px repeat-x;
+}
+
+.rule.double {
+  background:
+    linear-gradient(var(--ink), var(--ink)) 0 9px / 100% 2px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 0 13px / 100% 2px no-repeat;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.row > :last-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+.small {
+  color: var(--ink-2);
+}
+
+/* 店の名前。「偏見」だけ4倍角で、幅いっぱいに打つ */
+.shopname {
+  padding: 8px 0 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 40px;
+}
+
+.title span {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+
+/* 感熱プリンターの白黒反転 */
+.title b,
+.inverse {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 400;
+}
+
+.title b {
+  margin-top: 8px;
+  padding: 0 8px;
+  font-size: 64px;
+  line-height: 72px;
+}
+
+.inverse {
+  padding: 0 4px;
+}
+
+.mini {
+  padding-bottom: 4px;
+}
+
+.mini p {
+  margin: 0;
+}
+
+/* ---- 質問 ---- */
+
+.no {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.qtext {
+  margin: 4px 0 0;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 44px;
+  transition: opacity 240ms var(--ease);
+}
+
+.item {
+  margin-top: 8px;
+}
+
+/* 感熱紙は、古い印字からうすくなる */
+.asked .no,
+.asked .qtext {
+  opacity: 0.32;
+}
+
+/* 答えた質問は、品名だけ濃いまま残る */
+.item span:first-child {
+  min-width: 0;
+}
+
+.feed {
+  height: 16px;
+}
+
+/* ---- 会計 ---- */
+
+.say {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.guess {
+  position: relative;
+  margin: 8px 0;
+  font-size: 48px;
+  font-weight: 400;
+  line-height: 60px;
+  white-space: nowrap;
+  transform-origin: 0 50%;
+}
+
+.guess span {
+  display: inline-block;
+  transform-origin: 0 50%;
+}
+
+/* ---- レシート ---- */
+
+.to {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 48px;
+}
+
+.to strong {
+  font-size: 32px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.off,
+.rest {
+  color: var(--ink-2);
+}
+
+.total {
+  font-size: 32px;
+  line-height: 44px;
+}
+
+.total small {
+  font-size: 16px;
+}
+
+.memo {
+  margin: 0;
+  text-align: center;
+}
+
+/* 店のゴム印。絵は scripts/make-og.mjs が --red で描き、押す動きは app.js が付ける */
+.stamp {
+  position: absolute;
+  top: 8px;
+  right: -12px;
+  width: 80px;
+  height: 80px;
+  mix-blend-mode: multiply;
+  transform: rotate(var(--tilt, -12deg));
+}
+
+/* 共有された表紙では、宛名の右上に押す */
+#sample .stamp {
+  top: -72px;
+}
+
+/* 皿の横に置いたレシート */
+.side {
+  position: absolute;
+  top: 72px;
+  display: none;
+  width: var(--width);
+}
+
+.side.left {
+  right: calc(50% + 240px);
+}
+
+.side.right {
+  top: 120px;
+  left: calc(50% + 240px);
+}
+
+.kept {
+  position: absolute;
+  inset: 0 0 auto;
+  isolation: isolate;
+  transform: rotate(var(--lean));
+}
+
+.qr {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  align-items: center;
+  gap: 16px;
+}
+
+.qr svg {
+  display: block;
+  width: 76px;
+  height: 76px;
+  fill: var(--ink);
+}
+
+.qr p {
+  margin: 0;
+}
+
+/* お客様アンケート。四角は印字、チェックは客のボールペン */
+.poll {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+}
+
+.poll legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+}
+
+.boxes {
+  display: flex;
+  clear: both;
+  gap: 8px;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-left: -4px;
+  padding: 0 20px 0 4px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.box svg {
+  width: 32px;
+  height: 32px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  overflow: visible;
+}
+
+.pen {
+  stroke: var(--pen);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+}
+
+.box[aria-pressed='true'] .pen {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition: stroke-dashoffset 220ms cubic-bezier(0.5, 0, 0.3, 1);
+}
+
+.poll:disabled .box {
+  color: inherit;
+  cursor: default;
+}
+
+/* リンクを手で写してもらうときの欄 */
+.link {
+  width: 100%;
+  height: 44px;
+  padding: 0 8px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: none;
+  font-size: 16px;
+}
+
+/* ---- レジ ---- */
+
+.register {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+/* 紙の口。手前の刃で切る */
+.slot {
+  height: 20px;
+  border-radius: 12px 12px 0 0;
+  background:
+    conic-gradient(from 135deg at top, var(--steel) 90deg, transparent 0) 50% 8px / 8px 4px repeat-x,
+    linear-gradient(var(--steel), var(--steel)) 50% 12px / 100% 2px no-repeat,
+    linear-gradient(var(--slot) 0 14px, var(--body-light) 0);
+}
+
+.panel {
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(var(--body-light), var(--body) 24px);
+}
+
+/* 客に見せる表示器 */
+.vfd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 4px;
+  background: var(--glass);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.6), 0 1px 0 var(--cap);
+  color: var(--glow);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+#vfd-num {
+  font-size: 24px;
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 92px 48px;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.keys-result {
+  grid-template-rows: 60px 48px;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+/* キー。下の6pxは側面で、押すとそのぶん沈む */
+.key {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: calc(100% - 6px);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--cap);
+  box-shadow: 0 6px 0 var(--cap-side), 0 8px 4px rgb(0 0 0 / 0.18);
+  color: var(--legend);
+  font-family: var(--cap-face);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 24px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.key:active,
+.key.is-on {
+  transform: translateY(5px);
+  box-shadow: 0 1px 0 var(--cap-side), 0 1px 1px rgb(0 0 0 / 0.18);
+  transition-duration: 40ms;
+}
+
+.key svg {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.key-yes,
+.key-go {
+  background: var(--go);
+  box-shadow: 0 6px 0 var(--go-side), 0 8px 4px rgb(0 0 0 / 0.18);
+}
+
+.key-yes:active,
+.key-yes.is-on,
+.key-go:active {
+  box-shadow: 0 1px 0 var(--go-side), 0 1px 1px rgb(0 0 0 / 0.18);
+}
+
+.key-low {
+  background: var(--low);
+  box-shadow: 0 6px 0 var(--low-side), 0 8px 4px rgb(0 0 0 / 0.18);
+  font-size: 16px;
+}
+
+.key-low:active {
+  box-shadow: 0 1px 0 var(--low-side), 0 1px 1px rgb(0 0 0 / 0.18);
+}
+
+.key-low svg {
+  width: 20px;
+  height: 20px;
+}
+
+.key:disabled {
+  color: var(--low-side);
+  cursor: default;
+}
+
+/* 商品キー。登録した品の名前を、紙に刷って差しこんである */
+.keys-teach {
+  grid-template-rows: auto;
+}
+
+.plu,
+.other {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+}
+
+.plu {
+  grid-template-columns: 1fr 1fr;
+}
+
+.key-plu {
+  height: 46px;
+  margin-bottom: 6px;
+  padding: 0 12px;
+  font-family: var(--print);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.key-plu::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgb(38 39 47 / 0.12);
+}
+
+.other {
+  grid-template-columns: 1fr 96px;
+}
+
+.other input[type='text'] {
+  min-width: 0;
+  height: 52px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--glass);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.6), 0 1px 0 var(--cap);
+  color: var(--glow);
+  caret-color: var(--glow);
+  font-size: 16px;
+}
+
+.other input[type='text']::placeholder {
+  color: var(--glow);
+  opacity: 0.6;
+}
+
+.other .key {
+  height: 46px;
+}
+
+.keys-teach > .key {
+  height: 42px;
+  margin-bottom: 6px;
+}
+
+.proposal {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-family: var(--cap-face);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.proposal input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--legend);
+}
+
+/* ---- 遊び方。レジ横に置いてある、同じ紙の説明書き ---- */
+
+.about {
+  width: min(var(--width), calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.about::backdrop {
+  background: rgb(8 40 30 / 0.6);
+}
+
+.about-body {
+  padding: 16px 20px 20px;
+  background: var(--paper);
+}
+
+.about h2 {
+  margin: 0 0 12px;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 40px;
+}
+
+.about p {
+  margin: 0;
+}
+
+.about dl {
+  margin: 0;
+}
+
+.about .row dt,
+.about .row dd {
+  margin: 0;
+}
+
+.about .key {
+  width: 100%;
+  height: 54px;
+  margin: 12px 0 6px;
+}
+
+.about-close {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.about-close svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+
+.privacy {
+  color: var(--ink-2);
+}
+
+.privacy a {
+  color: inherit;
+}
+
+/* ---- 画面の大きさ ---- */
+
+/* 背の低い画面では、紙が見える高さを先に確保する */
+@media (max-height: 640px) {
+  .keys {
+    grid-template-rows: 72px 44px;
+    gap: 8px;
+  }
+
+  .keys-result {
+    grid-template-rows: 52px 44px;
+  }
+
+  .keys-teach {
+    grid-template-rows: auto;
+  }
+
+  .vfd {
+    height: 32px;
+  }
+
+  .panel {
+    padding-top: 8px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .keys {
+    margin-top: 8px;
+  }
+
+  #sample .row:nth-child(n + 4):not(.total) {
+    display: none;
+  }
+}
+
+/* 幅の狭い画面では、紙も細い幅の機種になる */
+@media (max-width: 359px) {
+  .tape {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .qtext {
+    font-size: 24px;
+    line-height: 36px;
+  }
+
+  .title b {
+    padding: 0 4px;
+    font-size: 48px;
+    line-height: 56px;
+  }
+
+  .key {
+    gap: 8px;
+    font-size: 16px;
+  }
+
+  /* 店の名前を隠さない大きさにする */
+  .stamp {
+    width: 64px;
+    height: 64px;
+  }
+}
+
+@media (min-width: 1180px) {
+  .side {
+    display: block;
+  }
+}
+
+/* マウスとキーボードで使う画面では、指を乗せたキーがわずかに明るくなり、対応する矢印キーを刻んで見せる */
+@media (hover: hover) and (pointer: fine) {
+  .key[data-key]::after {
+    content: attr(data-key);
+    position: absolute;
+    right: 12px;
+    bottom: 4px;
+    font-family: var(--print);
+    font-size: 16px;
+    font-weight: 400;
+    opacity: 0.6;
+  }
+
+  .key:not(:disabled):hover {
+    filter: brightness(1.03);
+  }
+
+  .box:hover {
+    color: var(--pen);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
