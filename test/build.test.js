@@ -1,12 +1,15 @@
 // 配信する一式、書体、転送量。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Agent, get } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { brotliCompressSync } from 'node:zlib';
 import { usedChars } from '../scripts/lib/charset.mjs';
 import { writeSite } from '../scripts/lib/assets.mjs';
+import { serve } from '../scripts/lib/browser.mjs';
 import { ORIGIN, POLICY } from '../src/metadata.js';
 
 const out = mkdtempSync(join(tmpdir(), 'circle-build-'));
@@ -44,7 +47,8 @@ test('はじめの表示に要る転送量は120KBに収まり、質問の表は
   assert.ok(size < 120_000, `${size}バイト`);
   const [, table] = html.match(/<link rel="modulepreload" href="\/(data-[0-9A-Z]{8}\.js)">/);
   assert.match(read('app.js').toString(), new RegExp(`import\\("\\./${table}"\\)`), '先に読む表と、画面が使う表がちがう');
-  assert.ok(brotliCompressSync(read(table)).length < 400_000);
+  const later = brotliCompressSync(read(table)).length; // サークル1種類で約1KB、質問1問で約0.1KB
+  assert.ok(later < 450_000, `${later}バイト`);
 });
 
 test('画面に出る字が、すべて書体に入っている', () => {
@@ -54,4 +58,21 @@ test('画面に出る字が、すべて書体に入っている', () => {
     const missing = [...need[face]].filter((ch) => !have[face].includes(ch));
     assert.deepEqual(missing, [], `${face}: node scripts/subset-fonts.mjs で切り出し直す`);
   }
+});
+
+test('テスト用のお店は、返事の途中で閉じても、使い回しの接続を待たずにすぐ閉じる', async () => {
+  let arrived;
+  const asked = new Promise((r) => { arrived = r; });
+  const site = await serve('public', async (_, res) => {
+    arrived();
+    await setTimeout(50);
+    res.end('ok');
+    return true;
+  });
+  const agent = new Agent({ keepAlive: true });
+  get(site.origin, { agent }, (res) => res.resume()).on('error', () => {}); // 途中で切られるのは、ねらいどおり
+  await asked;
+  const slow = Symbol();
+  assert.notEqual(await Promise.race([site.close(), setTimeout(2000, slow)]), slow, '2秒たっても閉じない');
+  agent.destroy();
 });

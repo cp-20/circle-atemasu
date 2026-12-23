@@ -52,7 +52,13 @@ export async function serve(root = 'public', handler = null) {
     }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { origin: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((r) => {
+      server.close(r);
+      server.closeAllConnections(); // 返事の途中だった接続は使い回し用に残り、close はその時間切れまで終わらない
+    }),
+  };
 }
 
 export function chromePath() {

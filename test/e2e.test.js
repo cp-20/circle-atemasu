@@ -161,15 +161,19 @@ describe('画面', { concurrency: 6 }, () => {
     }
   });
 
-  test('会計のあとに戻ってやり直すと、前の記録は消え、やり直した結果だけが残る', async () => {
-    const p = await page();
+  test('会計のあとに戻ってやり直すと、前の記録は消え、やり直した結果だけが残る', async (t) => {
+    // 並んで動くほかの遊びも同じサークルを記録するので、記録を数えるこのテストは自分のお店を開く
+    const own = await startApp();
+    t.after(() => own.close());
+    const played = (truth) => rows(own.env).filter((r) => r.truth === truth);
+    const p = await open(browser, own.origin, PHONE);
     await start(p);
     await answerAs(p, 'shogi');
     const first = await p.getAttribute('#guess', 'data-circle');
     await confirm(p, true);
     assert.ok(await until(() => played(first).length === 1));
     await p.locator('.poll [data-vote="1"]').first().click();
-    assert.ok(await until(() => rows(app.env, 'votes').some((v) => v.play_id === played(first)[0].id)));
+    assert.ok(await until(() => rows(own.env, 'votes').some((v) => v.play_id === played(first)[0].id)));
     await back(p);
     assert.equal(await p.getAttribute('#guess', 'data-circle'), first);
     assert.ok(await until(() => played(first).length === 0), '取り消した記録が残っている');
@@ -179,7 +183,7 @@ describe('画面', { concurrency: 6 }, () => {
     assert.notEqual(second, first);
     await confirm(p, false);
     assert.equal(await screen(p), 'teach');
-    const lost = () => rows(app.env).filter((r) => r.g1 === first && r.g2 === second);
+    const lost = () => rows(own.env).filter((r) => r.g1 === first && r.g2 === second);
     assert.ok(await until(() => lost().length === 1));
     await press(p, '#skip');
     await back(p);
