@@ -21,6 +21,13 @@ test('大学での呼び方のちがいをそろえる', () => {
   ]) assert.deepEqual(found(text), { ids: [id], same: true }, text);
 });
 
+test('前に付いた大学や学部の名前は、サークルの種類と取りちがえない', () => {
+  for (const [text, id] of [
+    ['医学部バドミントン部', 'badminton'], ['架空大学体育会相撲部', 'sumo'], ['架空大学医学部水泳部', 'suiei'], ['教育学部軽音楽部', 'keion'],
+    ['薬学部 剣道部', 'kendo'], ['架空大学大学祭実行委員会', 'gakusai'], ['医学部', 'iryo'],
+  ]) assert.deepEqual(found(text), { ids: [id], same: true }, text);
+});
+
 test('収録していない名前は、近いサークルを候補にする', () => {
   const ball = found('フットゴルフ部');
   assert.equal(ball.same, false);

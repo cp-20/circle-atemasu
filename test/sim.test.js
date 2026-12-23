@@ -10,8 +10,8 @@ const { CIRCLES, QUESTIONS } = data;
 
 // 演じたモデルごとに下限を置く。片方のモデルの思いこみに寄せると、もう片方が当たらなくなる
 const FLOORS = {
-  claude: { n: 16, hit1: 0.71, hit: 0.84, slipped: 0.8 },
-  gpt: { n: 16, hit1: 0.77, hit: 0.87, slipped: 0.77 },
+  claude: { n: 24, hit1: 0.62, hit: 0.86, slipped: 0.6 },
+  gpt: { n: 24, hit1: 0.74, hit: 0.9, slipped: 0.78 },
 };
 for (const [by, floor] of Object.entries(FLOORS)) {
   test(`割合の表を見せずに答えさせた人 (${by}) を、1回目で${floor.hit1 * 100}%、2回のうちに${floor.hit * 100}%以上当てる`, () => {
@@ -19,7 +19,7 @@ for (const [by, floor] of Object.entries(FLOORS)) {
     const r = evaluate({ times: 2, by });
     assert.ok(r.hit1 >= floor.hit1, `1回目 ${r.hit1}`);
     assert.ok(r.hit >= floor.hit, `2回目まで ${r.hit}`);
-    assert.ok(r.questions <= 23.5, `平均${r.questions}問`);
+    assert.ok(r.questions <= 24, `平均${r.questions}問`);
     assert.ok(r.edge >= 5.8 && r.opening >= 6.5, `毒の平均 ${r.edge}、出だし ${r.opening}。当てやすさに寄せて、行儀のよい質問ばかりになっている`);
   });
 

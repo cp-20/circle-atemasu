@@ -22,6 +22,8 @@ const AFFIX = (words) => words.split(' ').map(fold);
 const PREFIXES = AFFIX('元 旧 男女 男子 女子 男 女 大学 大学の 大学では 大学時代は 学生 体育会 体育会系 硬式 軟式 準硬式 競技 インカレ 公認 非公認');
 const SUFFIXES = AFFIX('部 クラブ 同好会 愛好会 研究会 研究部 研究班 研究同好会 研究 サークル チーム 班 団 隊 会 局 系 系サークル 委員会 委員 係 部員 所属 出身 男子 女子 '
   + 'マネージャー マネ でした です だった だよ に入ってた に入っていた に入ってました に入っていました にいた にいました をやってた をやっていた をしてた をしていた');
+// 大学や学部の名前。「琉球大学医学部水泳部」は水泳部のことで、医療のサークルではない
+const HOST = /^.+?(?:大学|学部|キヤンパス)(?=..)/;
 const SPLIT = /[()[\]{}<>「」『』【】/|,、。;:=→兼&+]/;
 
 const TAIL = /(?:系?サークル|同好会|愛好会|研究会|クラブ|部)$/u;
@@ -73,6 +75,7 @@ function tablesOf(circles, nearRows) {
 function variants(text) {
   const out = new Set([text]);
   for (const v of out) {
+    out.add(v.replace(HOST, ''));
     for (const s of SUFFIXES) if (v.length > s.length && v.endsWith(s)) out.add(v.slice(0, -s.length));
     for (const p of PREFIXES) if (v.length > p.length && v.startsWith(p)) out.add(v.slice(p.length));
   }

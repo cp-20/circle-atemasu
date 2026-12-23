@@ -7,7 +7,7 @@ import { MEMOS } from './memos.js';
 
 export { NEAR } from './near.js';
 
-export const DATA_VERSION = '2026-12-23.3';
+export const DATA_VERSION = '2026-12-23.4';
 
 /** 収録していないサークルとして受けとる字数。入力欄・ブラウザ・Worker で共通。 */
 export const OTHER_MAX = 16;

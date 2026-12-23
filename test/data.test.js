@@ -74,7 +74,8 @@ test('割合の表は、すべてのサークルと質問の組を持つ', () =>
 
 test('どのサークルにも、本人の多くが「はい」で、ほかでは珍しい質問がある', () => {
   // イベントサークルや旅行サークルのように、ほかと重なるところの多いサークルは、組み合わせで見分ける
-  const weak = CIRCLES.filter((_, c) => QUESTIONS.filter((q) => q.p[c] >= 0.6 && q.p.filter((v) => v >= 0.4).length <= 20).length < 4);
+  const rare = CIRCLES.length * 0.06; // 全体の6%までのサークルにしか当てはまらない質問を「珍しい」とみなす
+  const weak = CIRCLES.filter((_, c) => QUESTIONS.filter((q) => q.p[c] >= 0.6 && q.p.filter((v) => v >= 0.4).length <= rare).length < 4);
   assert.deepEqual(weak.map((c) => c.id), []);
 });
 
