@@ -60,6 +60,10 @@ test('遊びとアンケートを記録し、集計を配る', async () => {
   const answers = QUESTIONS.slice(0, 6).map((q) => [q.id, 1]);
   assert.equal((await post('/api/plays', { pid, v: DATA_VERSION, answers, guesses: ['tennis'], hit: 1, truth: 'tennis' })).status, 200);
   assert.deepEqual(await (await post('/api/votes', { pid, q: QUESTIONS[7].id, a: 1 })).json(), { ok: true });
+  const slip = 'c'.repeat(32);
+  assert.equal((await post('/api/plays', { pid: slip, v: DATA_VERSION, answers, guesses: ['kendo'], hit: 1, truth: 'kendo' })).status, 200);
+  assert.deepEqual(await (await post('/api/votes', { pid: slip, q: QUESTIONS[7].id, a: 1 })).json(), { ok: true });
+  assert.deepEqual(await (await post('/api/undo', { pid: slip })).json(), { ok: true }, 'アンケートの付いた記録も消せる');
   assert.equal((await get('/cdn-cgi/handler/scheduled')).status, 200);
   const tally = unpackTally(await (await get('/api/model')).json());
   assert.equal(tally.n, 1);

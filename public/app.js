@@ -10,7 +10,7 @@ import { packShare, postText, itemName, yen, ITEMS } from './share.js';
 import { qrPath, QR_SIZE } from './qr.js';
 import { unpackTally } from './tally.js';
 import * as sound from './sound.js';
-import { initAnalytics, trackGuess, trackShare, trackStart, trackVerdict } from './analytics.js';
+import { initAnalytics, trackGuess, trackShare, trackStart, trackUndo, trackVerdict } from './analytics.js';
 
 // 質問と割合の表。画面よりずっと大きいので、別のファイルに分けて裏で読む。表紙はこれを待たない
 let data = null;
@@ -31,15 +31,18 @@ const MODEL_TTL = 5 * 60_000; // /api/model のキャッシュ期間
 const LINE = 24; // 印字の1行の高さ
 // 1行を送る長さ (ミリ秒)。質問は待たせず、サークル名はもったいぶり、レシートは一気に出す。
 const FEED = { ask: 26, name: 58, bill: 25 };
+const REWIND = { step: 260, receipt: 840 }; // 1手戻す長さと、会計したレシートごと戻す長さ
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const EXIT = 'cubic-bezier(0.5, 0, 1, 0.6)';
 
 const el = {};
-for (const id of ['unk', 'shop', 'tray', 'roll', 'paper', 'tape', 'register', 'vfd', 'plu', 'other', 'propose', 'proposal', 'share', 'send', 'save', 'back', 'sound', 'about', 'skip']) el[id] = $(id);
+for (const id of ['unk', 'shop', 'tray', 'roll', 'paper', 'tape', 'register', 'vfd', 'plu', 'other', 'propose', 'proposal', 'share', 'send', 'save', 'sound', 'about', 'skip']) el[id] = $(id);
 el.vfdText = $('vfd-text');
 el.vfdNum = $('vfd-num');
 el.otherInput = $('other-input');
 el.sides = [$('left'), $('right')];
+el.sets = [...document.querySelectorAll('.keys')];
+el.backs = [...document.querySelectorAll('[data-back]')];
 
 let learned = null;
 let refreshAt = 0;
@@ -93,6 +96,31 @@ function show(text, num = '') {
 function animate(node, frames, options) {
   if (still) return Promise.resolve();
   return node.animate(frames, options).finished.catch(() => {});
+}
+
+/** 動き終えた姿のまま中身を入れかえ、元の位置に戻す。入れかえる前の姿は、1コマも見せない。 */
+async function animateThen(node, frames, options, swap) {
+  if (still) return swap();
+  const move = node.animate(frames, { ...options, fill: 'forwards' });
+  await move.finished.catch(() => {});
+  swap();
+  move.cancel();
+}
+
+/** 表示器の数字を回す。draw には0から1へ進む値を渡し、false が返ったら止める。読み上げるのは、止まったあとの文だけ。 */
+function spin(ms, draw) {
+  if (still) return Promise.resolve();
+  el.vfd.setAttribute('aria-busy', 'true');
+  const start = performance.now();
+  return new Promise((done) => {
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, (now - start) / ms));
+      if (draw(t) !== false && t < 1) return void requestAnimationFrame(step);
+      el.vfd.removeAttribute('aria-busy');
+      done();
+    };
+    requestAnimationFrame(step);
+  });
 }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -230,11 +258,10 @@ function fitName(node) {
 
 /** キーの組を入れかえる。組によって高さが違うときは、レジごと動いて見えるようにする。 */
 function setKeys(name) {
-  const sets = [...document.querySelectorAll('.keys')];
-  const next = sets.find((s) => s.dataset.set === name);
+  const next = el.sets.find((s) => s.dataset.set === name);
   if (!next.hidden) return;
   const before = el.register.offsetHeight;
-  for (const s of sets) s.hidden = s !== next;
+  for (const s of el.sets) s.hidden = s !== next;
   const grow = el.register.offsetHeight - before;
   if (still) return;
   const options = { duration: 260, easing: EASE };
@@ -278,15 +305,16 @@ async function startGame() {
   trackStart(Boolean(game));
   game = new Game(model, rng, game?.answers.map((a) => a.q));
   playId = newId();
+  steps.length = 0;
   show('お伺いします', points());
   setTitle('お会計中');
   await tear();
   setKeys('answer');
   setScreen('ask');
-  el.back.disabled = true;
-  el.unk.disabled = false;
+  dim();
   el.tape.append(h('header', { class: 'mini' }, h('p', { class: 'small' }, '大学のサークル、偏見で当てます')), rule());
   await print([askBlock()], FEED.ask);
+  ready();
 }
 
 async function answer(key, a) {
@@ -295,6 +323,7 @@ async function answer(key, a) {
   sound.keySound();
   tick();
   const { k } = data.QUESTIONS[game.question];
+  mark(key);
   game.answer(a);
   show('お買い上げ', points());
   // 答えはその場で商品になる。「いいえ」は抜き、「わからない」は時価
@@ -302,29 +331,125 @@ async function answer(key, a) {
   await wait(50);
   release();
   if (game.state === 'ask') {
-    el.back.disabled = !game.canBack;
     await print([...done, askBlock()]);
   } else {
     await print(done);
     await showGuess();
   }
+  ready();
+}
+
+// ---- 時を戻す ----
+
+const steps = []; // 1手ごとの控え。手を打つ前の画面と、その画面になった時刻を持つ
+let since = 0;
+
+/** 手を打つ前の画面を控える。key は、その手で押すキー。 */
+function mark(key) {
+  const live = el.tape.querySelector('#qtext, #guess');
+  steps.push({
+    key, live, id: live?.id, tape: [...el.tape.children], at: since,
+    set: el.sets.find((s) => !s.hidden).dataset.set, screen: el.shop.dataset.screen, title: document.title, num: el.vfdNum.textContent,
+    turn: game.state !== 'giveup', // 正解を教える手は、推論を進めない
+  });
+}
+
+/** いま押せないキーの刻印をうすくする。 */
+function dim() {
+  for (const key of el.backs) key.disabled = !steps.length;
+  el.unk.disabled = game.state !== 'ask';
+}
+
+/** 1手が済んだ。次を受けつける。 */
+function ready() {
+  since = Date.now();
+  dim();
   setBusy(false);
 }
 
-/** 訂正。印字した物は消せないので、取消の行を足して、同じ質問をもう一度出す。 */
+/**
+ * 1つ前へ戻る。取り消しの行は足さず、時を戻す。印字した物は口へ巻きもどり、うすくなった質問は濃くなり、
+ * 表示器の時計は、その画面だった時刻までさかのぼる。
+ */
 async function onBack() {
-  if (busy || !game?.canBack) return;
+  if (busy || !steps.length) return;
   setBusy(true);
   sound.keySound();
   tick();
-  game.back();
-  show('訂正', points());
-  el.back.disabled = !game.canBack;
-  const ask = el.tape.querySelector('.ask:not(.asked)');
-  ask.classList.add('asked');
-  ask.querySelector('.qtext').removeAttribute('id');
-  await print([h('p', { class: 'row item' }, h('span', { class: 'inverse' }, '訂正'), h('span', {}, '1点')), rule(), askBlock()]);
-  setBusy(false);
+  const step = steps.pop();
+  const { screen } = el.shop.dataset;
+  if (step.turn && game.hit !== null) trackUndo(game.hit);
+  if (step.turn) game.back();
+  if (screen === 'result' || screen === 'teach') takeBack();
+  if (step.live) {
+    step.live.id = step.id;
+    step.live.closest('.ask')?.classList.remove('asked');
+  }
+  step.key.classList.add('is-on'); // あのとき押したキーは、沈んだところから浮いてくる
+  const ms = screen === 'result' ? REWIND.receipt : REWIND.step;
+  const now = Date.now();
+  sound.rewindSound(ms);
+  await Promise.all([
+    spin(ms, (t) => show('巻き戻し', clock(now + (step.at - now) * t))),
+    screen === 'result' ? unfinish(step) : unprint(step.tape),
+  ]);
+  setKeys(step.set);
+  setScreen(step.screen);
+  document.title = step.title;
+  show('時を戻しました', step.num);
+  release();
+  ready();
+}
+
+const clock = (time) => new Date(time).toTimeString().slice(0, 8);
+
+/** 1手ぶんの印字を口へ巻きもどす。少し巻きすぎて止まり、文字の位置に合わせて送り直す。 */
+async function unprint(tape) {
+  // 上へ送って捨てた印字も、紙と一緒に下りてくる
+  el.tape.prepend(...tape.filter((node) => !node.isConnected));
+  const printed = [...el.tape.children].filter((node) => !tape.includes(node));
+  const before = el.paper.offsetHeight;
+  for (const node of printed) node.hidden = true;
+  const distance = before - el.paper.offsetHeight;
+  for (const node of printed) node.hidden = false;
+  await animateThen(el.paper, [
+    { transform: 'none', easing: 'cubic-bezier(0.5, 0, 0.3, 1)' },
+    { transform: `translateY(${distance + 8}px)`, offset: 0.8, easing: 'ease-out' },
+    { transform: `translateY(${distance}px)` },
+  ], { duration: REWIND.step }, () => el.tape.replaceChildren(...tape));
+}
+
+/** 会計を無かったことにする。判が離れ、切ったレシートが口へ戻り、上へ抜けた伝票が下りてくる。 */
+async function unfinish({ tape, set }) {
+  const stamp = el.paper.querySelector('.stamp');
+  const rest = `rotate(${stamp.style.getPropertyValue('--tilt')})`;
+  await animate(stamp, [{ opacity: 1, transform: rest }, { opacity: 0, transform: `translate(10px, -28px) ${rest} scale(1.6)` }], { duration: 120, easing: EXIT });
+  stamp.remove();
+  const from = el.paper.getBoundingClientRect().top;
+  el.tray.scrollTop = 0;
+  el.tray.classList.remove('open');
+  el.paper.classList.remove('cut');
+  const to = el.paper.getBoundingClientRect().top;
+  await animateThen(el.paper, [
+    { transform: `translateY(${from - to}px)` },
+    { transform: `translateY(${el.paper.offsetHeight + 8}px)` },
+  ], { duration: 420, easing: 'cubic-bezier(0.5, 0, 0.3, 1)' }, () => el.tape.replaceChildren(...tape));
+  setKeys(set);
+  await animate(el.paper, [
+    { transform: `translateY(-${el.tray.clientHeight + 80}px) rotate(-3deg)`, easing: EASE },
+    { transform: 'translateY(-14px) rotate(-0.6deg)', offset: 0.7, easing: 'ease-in' },
+    { transform: 'none' },
+  ], { duration: 300 });
+  tick(10);
+}
+
+/** もう送った記録を取り消す。この先は、別の番号の回として送る。 */
+function takeBack() {
+  const pid = playId;
+  const sent = saved;
+  voting.then(() => sent).then((ok) => ok && fetch('/api/undo', post({ pid }))).catch(() => {});
+  playId = newId();
+  if (game.state === 'giveup') saved = send({ truth: null });
 }
 
 // ---- 会計 ----
@@ -342,8 +467,7 @@ async function showGuess() {
   el.tape.append(name);
   fitName(name);
   name.remove();
-  el.back.disabled = true;
-  el.unk.disabled = true;
+  dim();
   await print([name, h('p', { class: 'say' }, 'でよろしかったでしょうか')], FEED.name);
   trackGuess(retry);
 }
@@ -354,6 +478,7 @@ async function confirm(key, ok) {
   sound.keySound();
   tick();
   const { name } = game.model.circles[game.guess];
+  mark(key);
   game.confirm(ok);
   trackVerdict(game.hit, game.answers.length);
   $('guess').removeAttribute('id');
@@ -370,7 +495,6 @@ async function confirm(key, ok) {
     if (game.state === 'ask') {
       await print([...cancel, h('p', { class: 'say' }, 'あと少しだけ、伺います'), h('div', { class: 'feed' }), askBlock()]);
       setScreen('ask');
-      el.unk.disabled = false;
     } else if (game.state === 'guess') {
       await print(cancel);
       await showGuess();
@@ -378,7 +502,7 @@ async function confirm(key, ok) {
       await showTeach(cancel);
     }
   }
-  setBusy(false);
+  ready();
 }
 
 // ---- レシート ----
@@ -464,15 +588,11 @@ async function layOut() {
 }
 
 function countUp(total, ms) {
-  if (still || total <= 0) return;
-  const start = performance.now();
-  const step = (now) => {
-    const t = Math.min(1, (now - start) / ms);
-    if (el.shop.dataset.screen !== 'print') return;
+  if (total <= 0) return;
+  spin(ms, (t) => {
+    if (el.shop.dataset.screen !== 'print') return false;
     show('合計', yen(Math.round((total * t) / 10) * 10));
-    if (t < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
+  });
 }
 
 const svg = (html) => {
@@ -638,9 +758,10 @@ async function showTeach(cancel) {
 }
 
 /** 正解を教えてもらった (truth が null なら、教えずに終わった)。other は打ちこまれた名前。 */
-async function finishMiss(truth, other = '') {
+async function finishMiss(key, truth, other = '') {
   if (busy) return;
   setBusy(true);
+  mark(key);
   sound.keySound();
   tick();
   const circle = game.model.circles.find((c) => c.id === truth);
@@ -653,7 +774,7 @@ async function finishMiss(truth, other = '') {
     if (pid !== playId) return;
     show(!ok ? '登録できませんでした' : circle && !other ? '登録しました' : '入荷リストに入れました');
   });
-  setBusy(false);
+  ready();
 }
 
 // ---- 記録 ----
@@ -733,7 +854,6 @@ function init() {
       return location.reload(); // 途中で切れた読みこみは、ページごとやり直す
     }
     await startGame();
-    setBusy(false);
   };
   $('start').addEventListener('click', start);
   $('again').addEventListener('click', start);
@@ -758,7 +878,7 @@ function init() {
     else if (game.state === 'guess' && a !== UNK) confirm(key, a === YES);
   };
   document.querySelector('[data-set="answer"]').addEventListener('click', (e) => respond(e.target.closest('[data-a]')));
-  el.back.addEventListener('click', onBack);
+  for (const key of el.backs) key.addEventListener('click', onBack);
   document.addEventListener('keydown', (e) => {
     if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || el.about.open || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
     const a = { ArrowLeft: 1, ArrowRight: 0, ArrowDown: -1 }[e.key];
@@ -767,7 +887,7 @@ function init() {
   });
   el.plu.addEventListener('click', (e) => {
     const b = e.target.closest('[data-truth]');
-    if (b) finishMiss(b.dataset.truth);
+    if (b) finishMiss(b, b.dataset.truth);
   });
   el.otherInput.addEventListener('input', updateProposal);
   el.other.addEventListener('submit', (e) => {
@@ -778,10 +898,11 @@ function init() {
     // 近いサークルがいくつかある名前は、回答にいちばん合うものとして受けとる。
     const found = el.propose.checked ? null : find(text);
     const circle = found ? game.candidates().find((c) => found.ids.includes(c)) : undefined;
-    if (circle === undefined) finishMiss('other', text);
-    else finishMiss(game.model.circles[circle].id, !found.same || dictionary?.has(activityKey(text)) ? text : '');
+    const key = el.other.querySelector('[type="submit"]');
+    if (circle === undefined) finishMiss(key, 'other', text);
+    else finishMiss(key, game.model.circles[circle].id, !found.same || dictionary?.has(activityKey(text)) ? text : '');
   });
-  el.skip.addEventListener('click', () => finishMiss(null));
+  el.skip.addEventListener('click', () => finishMiss(el.skip, null));
   $('about-open').addEventListener('click', () => {
     sound.keySound();
     el.about.showModal();

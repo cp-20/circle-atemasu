@@ -369,7 +369,8 @@ export class Game {
     this.answers = [];
     this.guesses = [];
     this.phase = 1; // 2 は、1度外したあとの追加の質問
-    this.phaseStart = 0; // この段階の最初の回答の位置 (これより前には戻れない)
+    this.phaseStart = 0; // この段階の最初の回答の位置
+    this.past = []; // 1手ごとの控え。戻るときに使う
     this.state = 'ask';
     this.question = pickQuestion(this, this.post()).q;
     this.guess = -1;
@@ -404,19 +405,29 @@ export class Game {
   }
 
   get canBack() {
-    return this.state === 'ask' && this.answers.length > this.phaseStart;
+    return this.past.length > 0;
+  }
+
+  /** 手を打つ前の状態を控える。answers と guesses は足すだけなので、長さで戻せる。 */
+  #mark() {
+    const { state, question, guess, phase, phaseStart } = this;
+    this.past.push({ state, question, guess, phase, phaseStart, answered: this.answers.length, guessed: this.guesses.length });
   }
 
   answer(a) {
     if (this.state !== 'ask') throw new Error('not asking');
+    this.#mark();
     this.answers.push({ q: this.question, a });
     this.#advance();
   }
 
-  /** 直前の回答を取り消し、同じ質問をもう一度出す。 */
+  /** 直前の1手 (質問か会計への答え) を無かったことにする。会計のあとでも、外れたあとでも戻れる。 */
   back() {
     if (!this.canBack) return false;
-    this.question = this.answers.pop().q;
+    const { answered, guessed, ...before } = this.past.pop();
+    Object.assign(this, before);
+    this.answers.length = answered;
+    this.guesses.length = guessed;
     return true;
   }
 
@@ -447,6 +458,7 @@ export class Game {
   /** 告げたサークルが当たりかどうかを受け取る。 */
   confirm(ok) {
     if (this.state !== 'guess') throw new Error('not guessing');
+    this.#mark();
     this.guesses.push(this.guess);
     if (ok) return void (this.state = 'done');
     if (this.guesses.length >= 2) return void (this.state = 'giveup');

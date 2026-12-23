@@ -24,7 +24,7 @@
   ],
   // 10分ごとに、記録を数え上げる
   "triggers": { "crons": ["*/10 * * * *"] },
-  // POST /api/plays と /api/votes: 同じ送り元から1分に40回まで (1回の遊びで最大5回送る)
+  // POST /api/plays、/api/votes、/api/undo: 同じ送り元から1分に40回まで (1回の遊びで、ふつうは5回まで送る)
   "ratelimits": [{ "name": "LIMIT", "namespace_id": "2201", "simple": { "limit": 40, "period": 60 } }],
   "observability": { "enabled": true }
 }

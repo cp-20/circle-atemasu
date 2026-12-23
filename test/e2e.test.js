@@ -115,28 +115,92 @@ describe('画面', { concurrency: 6 }, () => {
     assert.deepEqual(p.errors, []);
   });
 
-  test('訂正すると、同じ質問をもう一度聞く', async () => {
+  // 画面に見えている物を、まるごと書き出す。戻ったときに同じになるかを比べる
+  const look = (p) => p.evaluate(() => ({
+    screen: document.getElementById('shop').dataset.screen,
+    title: document.title,
+    keys: [...document.querySelectorAll('.keys')].filter((s) => !s.hidden).map((s) => s.dataset.set).join(),
+    dimmed: [...document.querySelectorAll('.keys:not([hidden]) .key')].filter((k) => k.disabled).map((k) => k.textContent),
+    points: document.getElementById('shop').dataset.screen === 'result' ? '' : document.getElementById('vfd-num').textContent,
+    live: document.querySelector('#qtext, #guess')?.textContent,
+    open: document.getElementById('tray').className,
+    cut: document.getElementById('paper').className,
+    stamps: document.querySelectorAll('#paper .stamp').length,
+    tape: [...document.querySelectorAll('#tape *')].map((n) => `${n.className}#${n.id} ${n.childElementCount ? '' : n.textContent}`.trim()),
+  }));
+  const back = async (p) => { await p.locator('[data-back]:visible').click(); await idle(p); };
+
+  test('戻ると、質問でも会計でも外れたあとでも、1手前の画面とまったく同じになる', async () => {
+    for (const last of ['hit', 'taught', 'typed', 'skipped']) {
+      const p = await page();
+      await start(p);
+      assert.ok(await p.locator('[data-back]:visible').isDisabled(), '最初の質問より前には戻れない');
+      const seen = [];
+      const turn = async (selector) => { seen.push(await look(p)); await press(p, selector); };
+      for (let i = 0; await screen(p) !== 'result'; i++) {
+        const now = await screen(p);
+        if (now === 'ask') await turn(`[data-set="answer"] [data-a="${[1, 0, -1, 0, 1][i % 5]}"]`);
+        else if (now === 'guess') await turn(`[data-set="answer"] [data-a="${last === 'hit' ? 1 : 0}"]`);
+        else if (last === 'taught') await turn('.key-plu');
+        else if (last === 'skipped') await turn('#skip');
+        else {
+          await p.fill('#other-input', 'けん玉');
+          await turn('#other [type="submit"]');
+        }
+      }
+      assert.ok(seen.length > 6);
+      for (const before of seen.reverse()) {
+        await back(p);
+        // 送って捨てた分まで戻ってくるのは、紙が短くなったとき。見えている範囲だけを比べる
+        assert.deepEqual(await look(p), before, `${last} ${before.screen}`);
+        assert.match(await vfd(p), /時を戻しました/);
+      }
+      assert.ok(await p.locator('[data-back]:visible').isDisabled());
+      assert.doesNotMatch(await p.textContent('#tape'), /訂正|取消/);
+      assert.deepEqual(p.errors, []);
+    }
+  });
+
+  test('会計のあとに戻ってやり直すと、前の記録は消え、やり直した結果だけが残る', async () => {
     const p = await page();
     await start(p);
-    assert.ok(await p.isDisabled('#back'));
-    const first = await p.getAttribute('#qtext', 'data-q');
-    await answerAs(p, 'kendo', 1);
-    assert.notEqual(await p.getAttribute('#qtext', 'data-q'), first);
-    await press(p, '#back');
-    assert.equal(await p.getAttribute('#qtext', 'data-q'), first);
-    assert.match(await vfd(p), /訂正.*0点/);
-    assert.equal(await p.locator('#qtext').count(), 1);
+    await answerAs(p, 'shogi');
+    const first = await p.getAttribute('#guess', 'data-circle');
+    await confirm(p, true);
+    assert.ok(await until(() => played(first).length === 1));
+    await p.locator('.poll [data-vote="1"]').first().click();
+    assert.ok(await until(() => rows(app.env, 'votes').some((v) => v.play_id === played(first)[0].id)));
+    await back(p);
+    assert.equal(await p.getAttribute('#guess', 'data-circle'), first);
+    assert.ok(await until(() => played(first).length === 0), '取り消した記録が残っている');
+    await confirm(p, false);
+    await answerAs(p, 'shogi');
+    const second = await p.getAttribute('#guess', 'data-circle');
+    assert.notEqual(second, first);
+    await confirm(p, false);
+    assert.equal(await screen(p), 'teach');
+    const lost = () => rows(app.env).filter((r) => r.g1 === first && r.g2 === second);
+    assert.ok(await until(() => lost().length === 1));
+    await press(p, '#skip');
+    await back(p);
+    assert.ok(await until(() => lost().length === 1 && lost()[0].truth === null));
+    const key = p.locator('.key-plu').nth(1);
+    const truth = await key.getAttribute('data-truth');
+    await key.click();
+    await idle(p);
+    assert.ok(await until(() => lost().length === 1 && lost()[0].truth === truth), JSON.stringify(lost()));
+    assert.deepEqual(p.errors, []);
   });
 
   test('矢印キーと Backspace でも遊べる', async () => {
     const p = await page(DESK);
     await start(p);
-    for (const [key, n] of [['ArrowLeft', 1], ['ArrowRight', 2], ['ArrowDown', 3], ['Backspace', 2]]) {
+    for (const [key, n, priced] of [['ArrowLeft', 1, false], ['ArrowRight', 2, false], ['ArrowDown', 3, true], ['Backspace', 2, false]]) {
       await p.keyboard.press(key);
       await idle(p);
       assert.match(await vfd(p), new RegExp(`${n}点`));
+      assert.equal(/時価/.test(await p.textContent('#tape')), priced, key);
     }
-    assert.match(await p.textContent('#tape'), /時価/);
   });
 
   test('共有された表紙には前のお客様の控えが出て、そのまま自分も遊べる', async () => {
@@ -344,6 +408,41 @@ test('動きの付いた遊びも止まらずに進み、判を押すところ�
   assert.equal(await screen(p), 'result');
   const gaps = shots.slice(1).map(([t], i) => t - shots[i][0]);
   assert.ok(Math.max(...gaps) < 700, `${Math.max(...gaps)}ミリ秒止まった`);
+  assert.deepEqual(p.errors, []);
+});
+
+test('戻る動きのあいだ、紙は1コマも跳ばず、続けて戻っても元の質問に着く', async () => {
+  const p = await open(browser, app.origin, { ...PHONE, deviceScaleFactor: 1 }, '/?seed=4');
+  await p.waitForTimeout(700);
+  await start(p);
+  const first = await p.textContent('#qtext');
+  await answerAs(p, 'tennis', 2);
+  // 紙の下端が口からどれだけ下にあるかを、毎コマ測る
+  const trace = (selector) => p.evaluate((target) => new Promise((done) => {
+    const list = [];
+    const edge = () => document.getElementById('paper').getBoundingClientRect().bottom - document.querySelector('.slot').getBoundingClientRect().top;
+    const step = () => {
+      list.push(edge());
+      if (document.documentElement.dataset.busy === '0') return done(list);
+      requestAnimationFrame(step);
+    };
+    [...document.querySelectorAll(target)].find((n) => n.offsetParent).click();
+    requestAnimationFrame(step);
+  }), selector);
+  const depth = await trace('[data-back]');
+  assert.ok(Math.max(...depth) > 60, `巻きもどす動きが無い ${Math.max(...depth)}`);
+  assert.ok(Math.min(...depth) > -2, `紙が口から離れた ${Math.min(...depth)}`);
+  assert.ok(Math.abs(depth.at(-1)) < 1, `紙がずれたまま ${depth.at(-1)}`);
+  await press(p, '[data-set="answer"] [data-back]');
+  assert.equal(await p.textContent('#qtext'), first);
+  await answerAs(p, 'tennis');
+  await confirm(p, true);
+  assert.equal(await screen(p), 'result');
+  const shots = await film(p, () => p.locator('[data-back]:visible').click(), 1500);
+  assert.equal(await screen(p), 'guess');
+  const gaps = shots.slice(1).map(([t], i) => t - shots[i][0]);
+  assert.ok(Math.max(...gaps.slice(0, -1)) < 400, `${Math.max(...gaps)}ミリ秒止まった`);
+  assert.equal(await p.locator('#paper .stamp').count(), 0);
   assert.deepEqual(p.errors, []);
 });
 

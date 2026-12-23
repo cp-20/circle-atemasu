@@ -107,6 +107,7 @@ node scripts/table.mjs like handball basket             # 新しいサークル�
 | `page_view`、`game_start` | ページを開いた、遊びはじめた (`play_type` で1回目とやり直しを分ける) |
 | `guess_shown`、`retry_start` | サークルを告げた (`guess_stage`)、外れて質問を足した |
 | `game_complete` | 勝負がついた。結果 (`game_outcome`)、質問数 (`question_count`)、秒数 (`play_seconds`) |
+| `game_undo` | 勝負がついたあとに、1つ前へ戻った。`game_complete` の数から引く |
 | `share` | Xの画面を開いた、リンクをコピーした、端末の共有に渡した、画像を保存した (`share_action`)。投稿したかどうかは分からない |
 | `shared_play` | 共有された結果から来た人が、はじめて遊んだ |
 

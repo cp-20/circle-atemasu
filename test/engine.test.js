@@ -90,16 +90,25 @@ test('質問の数は決めた範囲に収まり、外れたあとは別のサ�
   }
 });
 
-test('訂正すると同じ質問に戻り、答え直すと同じ進み方になる', () => {
-  const g = new Game(model, mulberry32(5));
-  assert.equal(g.canBack, false);
-  const first = g.question;
-  g.answer(YES);
-  g.answer(NO);
-  assert.ok(g.back() && g.back());
-  assert.equal(g.question, first);
-  assert.equal(g.answers.length, 0);
-  assert.equal(g.back(), false);
+test('質問、会計、外れのどこからでも、1手ずつ最初の質問まで戻れる', () => {
+  const look = ({ state, question, guess, phase, phaseStart, number, hit, answers, guesses }) => ({ state, question, guess, phase, phaseStart, number, hit, answers: [...answers], guesses: [...guesses] });
+  for (let seed = 1; seed <= 6; seed++) {
+    const rng = mulberry32(seed);
+    const g = new Game(model, mulberry32(seed + 50));
+    assert.equal(g.canBack, false);
+    const seen = [];
+    while (g.state !== 'giveup' && g.state !== 'done') {
+      seen.push(look(g));
+      if (g.state === 'ask') g.answer([YES, NO, UNK][Math.floor(rng() * 3)]);
+      else g.confirm(seed % 3 === 0);
+    }
+    assert.ok(seen.some((s) => s.state === 'guess'));
+    for (const before of seen.reverse()) {
+      assert.ok(g.back());
+      assert.deepEqual(look(g), before);
+    }
+    assert.equal(g.back(), false);
+  }
 });
 
 test('「もう一度」では、前に聞いた質問が減る', () => {

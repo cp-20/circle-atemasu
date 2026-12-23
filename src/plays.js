@@ -1,4 +1,4 @@
-// 遊びの記録と、レシートのアンケートへの答えを受けとる。
+// 遊びの記録、レシートのアンケートへの答え、記録の取り消しを受けとる。
 import catalog from '#catalog';
 import { LIMITS } from '../public/engine.js';
 import { json } from './http.js';
@@ -105,6 +105,18 @@ export async function postPlay(request, env) {
      ON CONFLICT (pid) DO ${conflict}`,
   ).bind(play.pid, play.v, play.answers, play.n, play.g1, play.g2, play.truth, play.other, play.hit, play.proposal).run();
   return json({ ok: true });
+}
+
+/**
+ * 会計のあとに1つ前へ戻ったら、その記録を消す (アンケートの答えも一緒に消える)。
+ * もう数えた記録は消さない。集計から引けないまま行だけが消えると、数え直したときに結果が変わる。
+ */
+export async function postUndo(request, env) {
+  const { body: b, error } = await readBody(request, env);
+  if (error) return error;
+  if (typeof b?.pid !== 'string' || !PID.test(b.pid)) return json({ error: 'invalid' }, 400);
+  const gone = await env.DB.prepare('DELETE FROM plays WHERE pid = ?1 AND id > (SELECT last_play_id FROM snapshot WHERE id = 1)').bind(b.pid).run();
+  return json({ ok: gone.meta.changes > 0 });
 }
 
 /** アンケートは、当たった遊びにだけ、まだ聞いていない質問を3つまで付けられる。選び直したら、新しい行を足す。 */

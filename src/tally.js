@@ -3,7 +3,7 @@ import { packTally, unpackTally } from '../public/tally.js';
 import { CIRCLE_IDS, QUESTION_IDS } from './ids.js';
 import { additions, aggregationInputs, candidateFor, communityId } from './learned.js';
 
-const SETTLE_MS = 120_000; // 外れたあとに正解が届くのを待つ時間。これより新しい記録は、次の回に数える
+const SETTLE_MS = 120_000; // 正解が届くのと、1つ前へ戻って取り消されるのを待つ時間。これより新しい記録は、次の回に数える
 const BATCH = 2000;
 const MAX_BATCHES = 10;
 const TALLY_VERSION = 3; // 数え方、詰め方、名前の対応を変えたら上げ、保存済みの記録を読み直す
@@ -130,11 +130,13 @@ export async function aggregate(env, now = Date.now()) {
     if (rows.length < BATCH) break;
   }
   for (let i = 0; (!resume || snap.votes) && i < MAX_BATCHES; i++) {
-    // アンケートは、当たったサークルの割合にだけ足す。選び直した答えなら、1つ前の答えを引く
+    // アンケートは、当たったサークルの割合にだけ足す。選び直した答えなら、1つ前の答えを引く。
+    // まだ数えていない遊びは取り消されるかもしれないので、その遊びへの答えが出てきたら、続きは次の回に回す
     const rows = await env.DB.prepare(
       `SELECT v.id, v.q, v.a, p.truth, (SELECT a FROM votes WHERE play_id = v.play_id AND q = v.q AND id < v.id ORDER BY id DESC LIMIT 1)
-       FROM votes v JOIN plays p ON p.id = v.play_id WHERE v.id > ?1 ORDER BY v.id LIMIT ?2`,
-    ).bind(voted, BATCH).raw();
+       FROM votes v JOIN plays p ON p.id = v.play_id
+       WHERE v.id > ?1 AND v.id < COALESCE((SELECT MIN(id) FROM votes WHERE play_id > ?3), 9e15) ORDER BY v.id LIMIT ?2`,
+    ).bind(voted, BATCH, last).raw();
     for (const [id, q, a, truth, before] of rows) {
       const circle = QUESTION_IDS.has(q) && circleOf({ truth }, community);
       if (circle) {

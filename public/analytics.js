@@ -135,15 +135,22 @@ export function trackGuess(retry) {
   event('guess_shown', { play_type: playType, guess_stage: retry ? 'retry' : 'first' });
 }
 
+const OUTCOMES = ['miss', 'hit', 'retry_hit'];
+
 export function trackVerdict(hit, count) {
   if (!common) return;
   if (hit === null) return event('retry_start', { play_type: playType });
   event('game_complete', {
     play_type: playType,
-    game_outcome: ['miss', 'hit', 'retry_hit'][hit],
+    game_outcome: OUTCOMES[hit],
     question_count: count,
     play_seconds: Math.round((performance.now() - startTime) / 1000),
   });
+}
+
+/** 勝負がついたあとに、1つ前へ戻った。game_complete の数から引く。 */
+export function trackUndo(hit) {
+  event('game_undo', { play_type: playType, game_outcome: OUTCOMES[hit] });
 }
 
 const SHARES = { x: 'compose', native: 'handoff', copy: 'copy', image: 'save' };

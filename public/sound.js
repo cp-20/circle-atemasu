@@ -63,6 +63,13 @@ export const feedSound = play((lines, ms) => {
   }
 });
 
+/** 巻き戻し。モーターの音が上がっていき、止まる手前で下がる。 */
+export const rewindSound = play((ms) => {
+  for (let at = 0; at < ms; at += 24) hiss(2400 + 2800 * Math.sin((at / ms) * Math.PI), { at, ms: 16, gain: 0.06, q: 3 });
+  tone(220, { ms: ms * 0.75, gain: 0.03, type: 'sawtooth', to: 1300 });
+  tone(1300, { at: ms * 0.75, ms: ms * 0.25, gain: 0.02, type: 'sawtooth', to: 260 });
+});
+
 export const cutSound = play(() => {
   hiss(5200, { ms: 90, gain: 0.2 });
   hiss(1500, { at: 60, ms: 50, gain: 0.16 });

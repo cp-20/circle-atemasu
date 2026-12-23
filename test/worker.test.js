@@ -76,6 +76,30 @@ test('外れは先に記録し、あとから届いた正解を1度だけ足す'
   assert.equal(rows(env).length, 1);
 });
 
+test('会計のあとに戻ったら、数える前の記録とアンケートを消す。数えたあとの記録は残す', async () => {
+  const env = makeEnv();
+  const undo = async (p) => (await (await post(env, '/api/undo', { pid: p })).json()).ok;
+  const [old, wrong, right] = [hit(), hit(), hit({ guesses: ['kendo'], truth: 'kendo' })];
+  await post(env, '/api/plays', old);
+  await aggregate(env, later());
+  assert.equal(await undo(old.pid), false, '数えた記録を消すと、数え直したときに結果が変わる');
+  await post(env, '/api/plays', wrong);
+  await post(env, '/api/votes', { pid: wrong.pid, q: ids[40], a: 1 });
+  // 遊びより先にアンケートだけを数えると、取り消したあとに答えだけが残る
+  assert.equal(await aggregate(env), 0);
+  assert.equal((await model(env)).cells[ids[40]], undefined);
+  assert.equal(await undo(wrong.pid), true);
+  assert.equal(await undo(wrong.pid), false);
+  assert.equal(rows(env, 'votes').length, 0);
+  await post(env, '/api/plays', right);
+  await post(env, '/api/votes', { pid: right.pid, q: ids[40], a: 0 });
+  assert.equal(await aggregate(env, later()), 2);
+  const t = await model(env);
+  assert.deepEqual([t.n, t.circles, t.cells[ids[40]]], [2, { tennis: [1, 1], kendo: [1, 1] }, { kendo: [0, 1] }]);
+  assert.equal((await post(env, '/api/undo', { pid: 'x' })).status, 400);
+  assert.equal((await call(env, '/api/undo')).status, 405);
+});
+
 test('続けて届いたら429で断り、記録しない', async () => {
   const env = makeEnv({ LIMIT: { limit: async () => ({ success: false }) } });
   assert.equal((await post(env, '/api/plays', hit())).status, 429);

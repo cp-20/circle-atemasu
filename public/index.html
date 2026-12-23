@@ -73,7 +73,7 @@
       <div class="keys" data-set="answer" hidden>
         <button class="key key-yes" type="button" data-a="1" data-key="←" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-yes"/></svg>はい</button>
         <button class="key" type="button" data-a="0" data-key="→" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-no"/></svg>いいえ</button>
-        <button class="key key-low" id="back" type="button"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-back"/></svg>訂正</button>
+        <button class="key key-low" data-back type="button" aria-keyshortcuts="Backspace"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-back"/></svg>戻る</button>
         <button class="key key-low" id="unk" type="button" data-a="-1" data-key="↓" aria-keyshortcuts="ArrowDown"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-unk"/></svg>わからない</button>
       </div>
 
@@ -84,14 +84,18 @@
           <button class="key key-go" type="submit">登録</button>
           <label class="proposal" id="proposal" hidden><input type="checkbox" id="propose">サークル名の公開に同意する</label>
         </form>
-        <button class="key key-low wide" id="skip" type="button">教えない</button>
+        <button class="key key-low" data-back type="button" aria-keyshortcuts="Backspace"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-back"/></svg>戻る</button>
+        <button class="key key-low" id="skip" type="button">教えない</button>
       </div>
 
       <div class="keys keys-result" data-set="result" hidden>
         <a class="key key-go" id="share" target="_blank" rel="noopener noreferrer">Xで見せる</a>
         <button class="key" id="send" type="button">友達に送る</button>
-        <a class="key key-low" id="save" download="ryoshusho.png">領収書を保存</a>
-        <button class="key key-low" id="again" type="button">もう一度</button>
+        <div class="low">
+          <button class="key key-low" data-back type="button" aria-label="戻る" aria-keyshortcuts="Backspace"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#i-back"/></svg></button>
+          <a class="key key-low" id="save" download="ryoshusho.png">領収書を保存</a>
+          <button class="key key-low" id="again" type="button">もう一度</button>
+        </div>
       </div>
     </div>
   </section>
